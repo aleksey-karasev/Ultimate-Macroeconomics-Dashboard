@@ -99,8 +99,9 @@ logs/
 *.swo
 *~
 
-# Local Claude Code state
+# Local agent settings and generated code graph
 .claude/settings.local.json
+/graphify-out/
 
 # ---------------------------------------------------------------------------
 # OS

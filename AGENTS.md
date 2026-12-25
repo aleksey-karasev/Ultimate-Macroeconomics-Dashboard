@@ -1,6 +1,19 @@
-# CLAUDE.md
+# Ultimate Macroeconomics Dashboard — agent guide
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+## Repository rules
+
+- Work only on `dev`. Never push to GitHub. Keep commit messages short and simple.
+- Ask the user when anything is unclear or a change appears unplanned.
+- Keep `AGENTS.md` and `TODO.md` current during development. Update `CHANGELOG.md` for tagged v0.x releases only. Tag only major commits with user confirmation.
+- Use uv for Python projects and pnpm for `app/e2e`. Use Ruff for formatting and linting, ty for type checking, Pydantic for validation and SQLAlchemy ORM for PostgreSQL models. Use strict types and established, maintained dependencies in Python and TypeScript.
+- Write tests for each service. Use Streamlit and Plotly for the dashboard. Verify UI changes with Playwright in `app/e2e/` and inspect the rendered result for visual and interaction issues.
+
+## Shared agent workflows
+
+Use the [skill index](.agents/README.md) to choose the workflow for the task. If the client does not discover `.agents/skills/` automatically, read the matching `SKILL.md` directly. Run examples from the repository root unless a skill names a service directory.
+
+- For unfamiliar code or changes spanning services, use [Graphify](.agents/skills/graphify/SKILL.md) to locate callers and tests. Build a missing graph with `python3 .agents/skills/graphify/scripts/graph.py build`. Use `update` after source changes. Verify results against source, especially at HTTP and gRPC boundaries. If unavailable, search the files directly.
+- Run [service checks](.agents/skills/verify-service/SKILL.md) for affected services and [configuration checks](.agents/skills/check-config/SKILL.md) when changing Compose, images or service wiring.
 
 ## Project overview
 
@@ -45,7 +58,7 @@ uv run pytest                 # unit tests
 # end-to-end (Playwright, separate pnpm project): cd app/e2e && pnpm install && pnpm exec playwright test
 ```
 
-First boot requires `_container_data/.env` (copy from `_container_data/.env.example`) and a populated LLM section in `_container_data/config.yaml`. The `postgres:18` image creates the superuser (`POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB`) natively on first volume init; `downloader_general` then upserts the read-only LLM role via `src/utils/db_bootstrap.py` (also grants `SELECT` on `public` plus default privileges, so future tables are readable automatically) and runs the ingestion (~1–2h) for World Bank + Yahoo Finance + Webz.io news. The dashboard is at `http://localhost:8501`.
+First boot requires a root `.env` (copy from `.env.example`) and a populated LLM section in `_container_data/config.yaml`. The `postgres:18` image creates the superuser (`POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB`) natively on first volume init; `downloader_general` then upserts the read-only LLM role via `src/utils/db_bootstrap.py` (also grants `SELECT` on `public` plus default privileges, so future tables are readable automatically) and runs the ingestion (~1–2h) for World Bank + Yahoo Finance + Webz.io news. The dashboard is at `http://localhost:8501`.
 
 The bootstrap step runs on **every** `downloader_general` container start (cheap, idempotent), so rotating `POSTGRES_LLM_PASSWORD` or adding new tables in a future release takes effect on the next `docker compose up -d downloader_general` without wiping volumes. Only the **initial** bulk download is one-shot, gated by `_container_data/downloader_general/.download_completed`. After that marker is written the container **does not exit** — it stays up running a per-source incremental update scheduler (see the `scheduler:` block in `config.yaml` and the "Data ingestion" section). Because the container is now long-running, its Compose `depends_on` gate flipped from `service_completed_successfully` to `service_healthy` (the healthcheck just tests for the marker file), and `restart:` is `unless-stopped`.
 
@@ -87,9 +100,9 @@ Important: `docker-compose.yaml` duplicates the ports and bind-mount paths decla
 
 Each service parses the slice of `config.yaml` it needs through a small Pydantic model in its own `config.py` (`load_config(path)` → typed object; access is attribute-based — `CONFIG.postgres.host`, not `CONFIG.get("postgres", {}).get("host")`). Secrets are likewise typed per service via `pydantic-settings` `BaseSettings` in a `settings.py`, and each service declares and receives **only the secrets it actually uses** (least privilege): `clustering` / `forecaster` / `python_sandbox` get none, `agent` gets the read-only LLM role but not the superuser password, `docling` gets only `OPENAI_API_KEY` (the cloud OCR endpoint), and the Streamlit `app` gets the read-only LLM role + the Qdrant key + `OPENAI_API_KEY` (Whisper voice transcription) but never the superuser password (token/cost accounting lives in Langfuse, so the app writes nothing to Postgres). `docker-compose.yaml` enforces this at the container boundary: a per-service `environment:` block injects only that service's variables via `${VAR}` interpolation, and a root-level `.env` lets `docker compose up` resolve those `${VAR}`s. There is no shared config/secrets package; each service is its own container with its own `pyproject.toml` and its own copy of the tiny models.
 
-Other config files in `_container_data/`:
+The paths below are relative to `_container_data/` except for the root `.env`.
 
-- `.env` — secrets (Postgres creds, Qdrant API key, `OPENAI_API_KEY`, `FRED_API_KEY` for state indicators, plus the `LANGFUSE_*` block — project keys `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` used by both the SDK clients and the auto-provisioner, and the self-host infra secrets `LANGFUSE_ENCRYPTION_KEY`/`_SALT`/`_NEXTAUTH_SECRET`/`_POSTGRES_PASSWORD`/`_CLICKHOUSE_PASSWORD`/`_REDIS_AUTH`/`_MINIO_PASSWORD`/`_INIT_USER_*`). Never commit; gitignored. No longer blanket-mounted into every container — each service receives only the secrets it uses (see the per-service scoping note above), and a gitignored root `.env` symlink points here so Compose `${VAR}` interpolation resolves. The two trace-emitting services (`agent`, `downloader_general`) each get only `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY`.
+- Root `.env` — secrets (Postgres creds, Qdrant API key, `OPENAI_API_KEY`, `FRED_API_KEY` for state indicators, plus the `LANGFUSE_*` block — project keys `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` used by both the SDK clients and the auto-provisioner, and the self-host infra secrets `LANGFUSE_ENCRYPTION_KEY`/`_SALT`/`_NEXTAUTH_SECRET`/`_POSTGRES_PASSWORD`/`_CLICKHOUSE_PASSWORD`/`_REDIS_AUTH`/`_MINIO_PASSWORD`/`_INIT_USER_*`). Compose interpolates secrets from this ignored file and passes each service only what it needs. Never commit it. The two trace-emitting services (`agent`, `downloader_general`) each get only `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY`.
 - `database_schema.yaml` — column-level documentation of Postgres tables; mounted into `agent` so the SQL worker can ground its queries.
 - `_configs/world_bank_download_config.json` — list of WB indicators grouped by dashboard page. Append here to add indicators on next clean boot; or add at runtime via the AI analyst (it calls `downloader_extra`).
 - `_configs/news_download_config.json` — news topics for the RAG corpus (Webhose GitHub dataset). Its collections carry a `_webhose` **source suffix** (`{topic}_{sentiment}_webhose`) so the source is identifiable in Qdrant alongside the curated single collections `actually_relevant` / `world_bank`; the agent RAG reader (`agent/agent/tools.py`) reconstructs the name with the same suffix, while the Streamlit news page lists Qdrant collections directly.
@@ -238,22 +251,3 @@ Like Langfuse it's an **independent observability stack**: on the default bridge
 - DB access: the `agent`'s `sql_agent` worker keeps raw `text()` because the LLM generates dynamic SQL; the Streamlit `app` reads Postgres with `connectorx` (parameter-free SQL strings quoted via `_sql_string`, bulk-loaded straight into Polars — see `core/postgres_client.py`). New **backend** services should use SQLAlchemy ORM (`select`/`delete`/`Session`) on `Mapped` models (`downloader_general` / `downloader_extra` writes) — don't sprinkle new `text()` calls there.
 - Postgres database name resolution: every client (`agent/main.py`, `downloader_extra/main.py`, `downloader_general/main.py`, and the Streamlit `app`'s `core/postgres_client.py`) reads `POSTGRES_DB` (env) with `config.postgres.database` as fallback. `POSTGRES_DB` in `.env` is the source of truth. The postgres image itself only honours `POSTGRES_DB` at first volume init — changing the value on a populated volume requires re-creating the DB or wiping the volume.
 - News embedding map: the Streamlit News page (`app/pages/15_news.py`) scrolls a collection's vectors from Qdrant (`core/qdrant_client.py`), runs dim-reduction + clustering via the clustering service (`api_client.cluster_dataframe`), and renders a Plotly scatter + cosine-distance histogram — all server-side in the app process (raw vectors never reach a browser).
-
-## Rules of repo
-
-- Use `uv` for Python package management (`pnpm` only for the `app/e2e` Playwright project)
-- Use `ruff` for linting/formatting Python code
-- Use `ty` for static type checking, most code of should be strictly typed
-- Use pydantic for all data types validation
-- Use `SQLAlchemy` as ORM, all tables in postgresql should be descriped in ORM
-- Never push to github
-- In commits messages use short and simple messages
-- Tests for each service should be written
-- For UI testing use playwright (`app/e2e/`), don't finish until the web UI looks clean and smooth, without bugs and visual problems
-- Work only in `dev` branch
-- If something is not even slightly understood (or some changes may seem unplanned) by you - always ask user
-- On each step of development, update `CLAUDE.md`, `TODO.md`, and `CHANGELOG.md` (only for v0.x commits with tags, only major commits should have tag, after user confirmation)
-- The frontend is a **Streamlit** (Python) dashboard
-- For visualizations use the Plotly library
-- Don't use small, not popular and unmaintained libraries in both `Python` and `TypeScript`
-- Try to use best programming practices when needed/possible: oop, coroutines, decorators, logs, exceptions, strict dependicies, architectural solutions etc

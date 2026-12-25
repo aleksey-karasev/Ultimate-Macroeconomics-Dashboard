@@ -1,0 +1,25 @@
+# Runtime data, credentials and local agent state
+_container_data/
+.env
+.env.*
+**/config.yaml
+*.pem
+*.key
+.mcp.json
+.agents/
+.claude/
+.codex/
+
+# Dependencies, generated output and browser traces
+.venv*/
+node_modules/
+__pycache__/
+graphify-out/
+app/e2e/playwright-report/
+app/e2e/test-results/
+app/assets/
+*.pdf
+*.pptx
+*.lock
+*.dump
+*.snapshot

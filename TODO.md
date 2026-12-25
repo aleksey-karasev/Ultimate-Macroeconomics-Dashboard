@@ -1,7 +1,7 @@
 # TODO
 
 > Flat backlog of the features still to implement and bugs still to fix.
-> Completed work is reflected in `CLAUDE.md` (delivered architecture) and the git
+> Completed work is reflected in `AGENTS.md` (delivered architecture) and the git
 > history — this file tracks only what remains open.
 
 ## Short-term

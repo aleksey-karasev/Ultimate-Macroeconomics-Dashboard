@@ -10,6 +10,8 @@
 
 ## Shared agent workflows
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor setup, local checks and review guidance.
+
 Use the [skill index](.agents/README.md) to choose the workflow for the task. If the client does not discover `.agents/skills/` automatically, read the matching `SKILL.md` directly. Run examples from the repository root unless a skill names a service directory.
 
 - For unfamiliar code or changes spanning services, use [Graphify](.agents/skills/graphify/SKILL.md) to locate callers and tests. Build a missing graph with `python3 .agents/skills/graphify/scripts/graph.py build`. Use `update` after source changes. Verify results against source, especially at HTTP and gRPC boundaries. If unavailable, search the files directly.

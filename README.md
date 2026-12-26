@@ -127,6 +127,10 @@ set -a; source .env; set +a
 
 `scripts/check_config.py` validates the MCP configuration and rejects mutable `:latest` images or missing MCP package pins. Live MCP connectivity is intentionally not tested in CI because it depends on the local environment.
 
+## Contributing
+
+See the [contribution guide](CONTRIBUTING.md) to set up a development checkout on `dev`, run checks for a single service and prepare a change for review.
+
 ## Continuous integration
 
 GitHub Actions runs on pull requests targeting `dev` or `main`, and on pushes to those branches. It does **not** automatically merge branches. The workflow includes:

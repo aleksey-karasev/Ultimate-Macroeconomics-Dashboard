@@ -47,19 +47,25 @@ def _existing_region_ids(session: Session) -> set[str]:
 
 
 def _replace_eurostat_indicator(
-    description: dict, value_rows: list[dict], indicator_id: str, sql_uri: str
+    dataset: str, filters: dict[str, str], rows: list[dict], meta: dict, sql_uri: str
 ) -> int:
-    """Delete any existing copy of the indicator, filter to known regions, and insert.
+    """Replace the panel and derive its coverage from the rows we can store.
 
     Runs the (blocking) SQLAlchemy work in a single transaction; intended to be
     called via :func:`asyncio.to_thread` so the event loop stays free. Returns the
     number of value rows actually inserted (after the region-FK filter).
     """
+    indicator_id = eurostat_indicator_id(dataset, filters)
     engine = create_engine(sql_uri)
     try:
         with Session(engine) as session, session.begin():
             region_ids = _existing_region_ids(session)
-            kept = [row for row in value_rows if row["region"] in region_ids]
+            kept = [row for row in rows if row["region"] in region_ids]
+            if not kept:
+                # A metadata-only insert would block all future retries of this panel.
+                raise ValueError(f"No matching NUTS-2 regions for Eurostat dataset: {dataset}")
+            years = [row["year"] for row in kept]
+            min_year, max_year = min(years), max(years)
             session.execute(
                 delete(EurostatIndicatorValue).where(
                     EurostatIndicatorValue.indicator_id == indicator_id
@@ -68,8 +74,25 @@ def _replace_eurostat_indicator(
             session.execute(
                 delete(EurostatIndicator).where(EurostatIndicator.indicator_id == indicator_id)
             )
-            session.add(EurostatIndicator(**description))
-            session.add_all([EurostatIndicatorValue(**row) for row in kept])
+            session.add(
+                EurostatIndicator(
+                    indicator_id=indicator_id,
+                    name=meta.get("source_label") or dataset,
+                    category=_ON_DEMAND_CATEGORY,
+                    dataset=dataset,
+                    filters=json.dumps(filters, sort_keys=True),
+                    units=meta.get("units"),
+                    frequency=meta.get("frequency"),
+                    nuts_level=_NUTS_LEVEL,
+                    min_year=min_year,
+                    max_year=max_year,
+                    source_label=meta.get("source_label"),
+                    notes=synthesize_notes(meta, dataset, filters, min_year, max_year),
+                )
+            )
+            session.add_all(
+                EurostatIndicatorValue(indicator_id=indicator_id, **row) for row in kept
+            )
         return len(kept)
     finally:
         engine.dispose()
@@ -106,33 +129,6 @@ async def fetch_and_store_eurostat(
     if not rows:
         raise ValueError(f"No NUTS-2 panel data found for Eurostat dataset: {dataset}")
 
-    indicator_id = eurostat_indicator_id(dataset, filters)
-    years = [int(r["year"]) for r in rows]
-    min_year, max_year = min(years), max(years)
-    description = {
-        "indicator_id": indicator_id,
-        "name": meta.get("source_label") or dataset,
-        "category": _ON_DEMAND_CATEGORY,
-        "dataset": dataset,
-        "filters": json.dumps(filters, sort_keys=True),
-        "units": meta.get("units"),
-        "frequency": meta.get("frequency"),
-        "nuts_level": _NUTS_LEVEL,
-        "min_year": min_year,
-        "max_year": max_year,
-        "source_label": meta.get("source_label"),
-        "notes": synthesize_notes(meta, dataset, filters, min_year, max_year),
-    }
-    value_rows = [
-        {
-            "region": row["region"],
-            "year": int(row["year"]),
-            "value": float(row["value"]) if row["value"] is not None else None,
-            "indicator_id": indicator_id,
-        }
-        for row in rows
-    ]
-
     return await asyncio.to_thread(
-        _replace_eurostat_indicator, description, value_rows, indicator_id, sql_uri
+        _replace_eurostat_indicator, dataset, filters, rows, meta, sql_uri
     )

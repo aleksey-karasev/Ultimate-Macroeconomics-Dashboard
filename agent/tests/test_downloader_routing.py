@@ -2,7 +2,7 @@
 
 Covers the two pure functions that decide *where* a download goes:
 ``DownloaderAgent._build_payload`` (DownloadPlan → /ingest body) and
-``_detect_market_needs_download`` (empty SQL result → yahoo/binance/None).
+``_detect_missing_source`` (empty SQL result → source or None).
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import asyncio
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
-from agent.graph import DownloaderAgent, MacroAgentGraph, _detect_market_needs_download
+from agent.graph import DownloaderAgent, MacroAgentGraph, _detect_missing_source
 from agent.schemas import DownloadPlan
 import pytest
 
@@ -93,12 +93,12 @@ def _step(query: str, row_count: int) -> dict:
 
 def test_detect_yahoo_untracked() -> None:
     steps = [_step("SELECT ticker FROM yahoo_metadata WHERE short_name ILIKE '%palantir%'", 0)]
-    assert _detect_market_needs_download(steps) == "yahoo"
+    assert _detect_missing_source(steps) == "yahoo"
 
 
 def test_detect_binance_untracked() -> None:
     steps = [_step("SELECT symbol FROM binance_metadata WHERE base_asset ILIKE 'LTC'", 0)]
-    assert _detect_market_needs_download(steps) == "binance"
+    assert _detect_missing_source(steps) == "binance"
 
 
 def test_detect_suppressed_when_metadata_found() -> None:
@@ -108,9 +108,9 @@ def test_detect_suppressed_when_metadata_found() -> None:
         _step("SELECT ticker FROM yahoo_metadata WHERE short_name ILIKE '%apple%'", 1),
         _step("SELECT date FROM yahoo_historical_prices WHERE ticker = 'AAPL'", 0),
     ]
-    assert _detect_market_needs_download(steps) is None
+    assert _detect_missing_source(steps) is None
 
 
 def test_detect_none_for_worldbank() -> None:
     steps = [_step("SELECT id FROM world_bank_database_indicators WHERE database_id = 2", 0)]
-    assert _detect_market_needs_download(steps) is None
+    assert _detect_missing_source(steps) is None

@@ -86,11 +86,50 @@ def build_async_client() -> httpx.AsyncClient:
     )
 
 
+def _parse_list_page(
+    response: httpx.Response, page: int, expected_pages: int
+) -> tuple[int, list[dict[str, Any]]]:
+    """Accept an empty first result, but never silently truncate a paged download."""
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+
+    invalid = httpx.DecodingError(
+        f"Invalid World Bank response for page {page}", request=response.request
+    )
+    if not isinstance(payload, list) or len(payload) < 2:
+        # Unknown indicators can return an XML error or a single JSON message.
+        if page == 1:
+            return 1, []
+        raise invalid
+
+    header, rows = payload[:2]
+    if not isinstance(header, dict):
+        raise invalid
+    try:
+        current = int(header.get("page", page))
+        pages = int(header.get("pages", expected_pages))
+    except (ValueError, TypeError) as exc:
+        raise invalid from exc
+
+    if current != page or (page > 1 and pages != expected_pages):
+        raise invalid
+    if page == 1 and pages in (0, 1) and (rows is None or rows == []):
+        return 1, []
+    if pages < page or not isinstance(rows, list) or not rows:
+        raise invalid
+    if not all(isinstance(row, dict) for row in rows):
+        raise invalid
+    return pages, rows
+
+
 async def _get_with_page_retries(
     client: httpx.AsyncClient,
     url: str,
     params: dict[str, Any],
-) -> httpx.Response:
+    expected_pages: int,
+) -> tuple[int, list[dict[str, Any]]]:
     """GET one page, retrying transient failures with exponential backoff.
 
     The World Bank API intermittently answers a mid-pagination page with a
@@ -102,9 +141,10 @@ async def _get_with_page_retries(
         client: Shared async HTTP client.
         url: Absolute request URL.
         params: Query parameters for this page.
+        expected_pages: Total advertised on the first page, initially one.
 
     Returns:
-        The successful ``httpx.Response``.
+        Page count and decoded records for this page.
 
     Raises:
         The last exception if every attempt failed (so the outer
@@ -115,7 +155,7 @@ async def _get_with_page_retries(
         try:
             resp = await client.get(url, params=params)
             resp.raise_for_status()
-            return resp
+            return _parse_list_page(resp, params["page"], expected_pages)
         except Exception as exc:
             if attempt >= _PAGE_MAX_RETRIES:
                 raise
@@ -151,23 +191,14 @@ async def _fetch_list(
     """
     query: dict[str, Any] = {"format": "json", "per_page": _PER_PAGE}
     query.update(params or {})
-    page = 1
+    page = pages = 1
     records: list[dict[str, Any]] = []
-    while True:
+    while page <= pages:
         query["page"] = page
-        resp = await _get_with_page_retries(client, f"{WB_API_BASE}/{path}", query)
-        try:
-            payload = resp.json()
-        except (json.JSONDecodeError, ValueError):
-            # The API returns an XML error body (still HTTP 200) for some bad
-            # requests; treat that as "no data".
-            break
-        if not isinstance(payload, list) or len(payload) < 2 or payload[1] is None:
-            break
-        header, page_records = payload[0], payload[1]
+        pages, page_records = await _get_with_page_retries(
+            client, f"{WB_API_BASE}/{path}", query, pages
+        )
         records.extend(page_records)
-        if page >= int(header.get("pages", 1)):
-            break
         page += 1
     return records
 
@@ -176,7 +207,10 @@ async def _raw_countries(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     """Fetch (and cache) the raw ``/country`` catalogue."""
     global _raw_countries_cache
     if _raw_countries_cache is None:
-        _raw_countries_cache = await _fetch_list(client, "country")
+        countries = await _fetch_list(client, "country")
+        if not countries:
+            raise httpx.DecodingError("World Bank returned an empty country catalogue")
+        _raw_countries_cache = countries
     return _raw_countries_cache
 
 
@@ -288,7 +322,7 @@ async def fetch_indicator_data(
     rows: list[dict[str, Any]] = []
     for record in records:
         iso3 = record.get("countryiso3code", "")
-        if len(iso3) != 3 or iso3 in aggregates:
+        if not isinstance(iso3, str) or len(iso3) != 3 or iso3 in aggregates:
             continue
         try:
             year = int(record["date"])

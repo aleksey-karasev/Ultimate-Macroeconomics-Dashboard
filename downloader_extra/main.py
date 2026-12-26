@@ -26,10 +26,12 @@ from client_wb import fetch_and_store_indicator
 from client_yahoo import fetch_and_store_yahoo
 from config import build_postgres_uri, load_config
 from fastapi import FastAPI, HTTPException
+import httpx
 from schema import (
     Base,
     BinanceMetadata,
     EurostatIndicator,
+    EurostatIndicatorValue,
     IngestRequest,
     IngestResponse,
     MacroIndicator,
@@ -175,11 +177,20 @@ async def _ingest_yahoo(payload: IngestRequest) -> IngestResponse:
     """Yahoo path: short-circuit on ``ticker`` in yahoo_metadata then fetch."""
     if not payload.ticker:
         raise HTTPException(status_code=400, detail="yahoo requires ticker")
-    ticker = payload.ticker.strip()
+    ticker = payload.ticker.upper()
 
-    if _already_present(app.state.session_factory, YahooMetadata, ticker=ticker):
+    # Older on-demand imports kept the caller's casing. Return the actual key
+    # so the next price query can use an exact match.
+    with app.state.session_factory() as session:
+        existing = session.scalar(
+            select(YahooMetadata.ticker)
+            .where(func.upper(YahooMetadata.ticker) == ticker)
+            .order_by((YahooMetadata.ticker == ticker).desc(), YahooMetadata.ticker)
+            .limit(1)
+        )
+    if existing is not None:
         return IngestResponse(
-            source="yahoo", identifier=ticker, rows_inserted=0, status="already_downloaded"
+            source="yahoo", identifier=existing, rows_inserted=0, status="already_downloaded"
         )
 
     rows_inserted = await fetch_and_store_yahoo(ticker, app.state.sql_uri)
@@ -192,7 +203,7 @@ async def _ingest_binance(payload: IngestRequest) -> IngestResponse:
     """Binance path: short-circuit on ``symbol`` in binance_metadata then fetch."""
     if not payload.symbol:
         raise HTTPException(status_code=400, detail="binance requires symbol")
-    symbol = payload.symbol.strip().upper()
+    symbol = payload.symbol.upper()
 
     if _already_present(app.state.session_factory, BinanceMetadata, symbol=symbol):
         return IngestResponse(
@@ -214,17 +225,21 @@ async def _ingest_fred(payload: IngestRequest) -> IngestResponse:
     """
     if not payload.series_id:
         raise HTTPException(status_code=400, detail="fred requires series_id")
-    series_id = payload.series_id.strip()
-    slug = series_id.upper()
-
-    if _already_present(
-        app.state.session_factory, StateIndicator, indicator_id=slug
-    ) or _already_present(app.state.session_factory, StateIndicator, example_series_id=series_id):
+    slug = payload.series_id.upper()
+    with app.state.session_factory() as session:
+        exact = StateIndicator.indicator_id == slug
+        existing = session.scalar(
+            select(StateIndicator.indicator_id)
+            .where(exact | (func.upper(StateIndicator.example_series_id) == slug))
+            .order_by(exact.desc(), StateIndicator.indicator_id)
+            .limit(1)
+        )
+    if existing is not None:
         return IngestResponse(
-            source="fred", identifier=slug, rows_inserted=0, status="already_downloaded"
+            source="fred", identifier=existing, rows_inserted=0, status="already_downloaded"
         )
 
-    rows_inserted = await fetch_and_store_fred(series_id, app.state.sql_uri, SETTINGS.fred_api_key)
+    rows_inserted = await fetch_and_store_fred(slug, app.state.sql_uri, SETTINGS.fred_api_key)
     return IngestResponse(
         source="fred", identifier=slug, rows_inserted=rows_inserted, status="success"
     )
@@ -234,7 +249,7 @@ async def _ingest_eurostat(payload: IngestRequest) -> IngestResponse:
     """Reuse a matching dataset/filter panel, preserving legacy and curated slugs."""
     if not payload.dataset:
         raise HTTPException(status_code=400, detail="eurostat requires dataset")
-    dataset = payload.dataset.strip().lower()
+    dataset = payload.dataset.lower()
     filters = payload.filters or {}
     slug = eurostat_indicator_id(dataset, filters)
 
@@ -243,13 +258,26 @@ async def _ingest_eurostat(payload: IngestRequest) -> IngestResponse:
             select(EurostatIndicator).where(func.lower(EurostatIndicator.dataset) == dataset)
         ).all()
         for indicator in candidates:
-            if json.loads(indicator.filters or "{}") == filters:
-                return IngestResponse(
-                    source="eurostat",
-                    identifier=indicator.indicator_id,
-                    rows_inserted=0,
-                    status="already_downloaded",
+            if json.loads(indicator.filters or "{}") != filters:
+                continue
+            # Earlier on-demand imports could leave an empty panel when every
+            # region was filtered out. Only the generated slug is ours to replace.
+            if (
+                indicator.indicator_id == slug
+                and session.scalar(
+                    select(EurostatIndicatorValue.indicator_id)
+                    .where(EurostatIndicatorValue.indicator_id == slug)
+                    .limit(1)
                 )
+                is None
+            ):
+                continue
+            return IngestResponse(
+                source="eurostat",
+                identifier=indicator.indicator_id,
+                rows_inserted=0,
+                status="already_downloaded",
+            )
 
     rows_inserted = await fetch_and_store_eurostat(dataset, filters, app.state.sql_uri)
     return IngestResponse(
@@ -261,16 +289,17 @@ async def _ingest_eurostat(payload: IngestRequest) -> IngestResponse:
 async def ingest_data(payload: IngestRequest):
     """Ingest a single unit of data from the requested ``source``.
 
-    Dispatches on ``payload.source`` to the World Bank / Yahoo / Binance path,
-    each of which short-circuits when the data is already present and otherwise
-    fetches it (offloading the blocking DB write to a worker thread).
+    Dispatches on ``payload.source`` to the relevant client. Each path returns
+    the stored identifier on a cache hit and otherwise fetches the data,
+    offloading the blocking DB write to a worker thread.
 
     Args:
         payload: ``IngestRequest`` carrying the source and its id field(s).
 
     Raises:
         HTTPException: 404 when the data can't be fetched from the source,
-            400 for a bad request, 500 for any other unexpected error.
+            400 for a bad request, 502 for an invalid upstream response,
+            500 for any other unexpected error.
     """
     handlers = {
         "worldbank": _ingest_worldbank,
@@ -287,6 +316,8 @@ async def ingest_data(payload: IngestRequest):
         return await handler(payload)
     except HTTPException:
         raise
+    except httpx.DecodingError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:

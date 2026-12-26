@@ -1,45 +1,23 @@
 """Eurostat ingestion keeps filtered panels distinct and reuses existing slugs."""
 
 import asyncio
-from collections.abc import Iterator
-import importlib
 import json
-from pathlib import Path
 from types import ModuleType
 
 import client_eurostat
+from fastapi import HTTPException
 import httpx
 import pytest
-from schema import Base, EurostatIndicator, EurostatIndicatorValue, IngestRequest, Region
-from settings import get_settings
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from schema import EurostatIndicator, EurostatIndicatorValue, IngestRequest, Region
+from sqlalchemy import select
 
 DATASET = "nama_10r_2gdp"
 
 
-@pytest.fixture
-def ingestion_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
-    # A file-backed database lets the fetcher's worker thread open its own engine.
-    sql_uri = f"sqlite:///{tmp_path / 'eurostat.db'}"
-    engine = create_engine(sql_uri)
-    Base.metadata.create_all(engine)
-    with Session(engine) as session, session.begin():
+@pytest.fixture(autouse=True)
+def regions(ingestion_api: ModuleType) -> None:
+    with ingestion_api.app.state.session_factory() as session, session.begin():
         session.add(Region(id="BE10", name="Brussels", level=2))
-
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "config.yaml").write_text("postgres: {database: macro}\n", encoding="utf-8")
-    monkeypatch.setenv("POSTGRES_USER", "test")
-    monkeypatch.setenv("POSTGRES_PASSWORD", "test")
-    get_settings.cache_clear()
-    api = importlib.import_module("main")
-    monkeypatch.setattr(api.app.state, "sql_uri", sql_uri, raising=False)
-    monkeypatch.setattr(api.app.state, "session_factory", sessionmaker(bind=engine), raising=False)
-    try:
-        yield api
-    finally:
-        get_settings.cache_clear()
-        engine.dispose()
 
 
 @pytest.fixture
@@ -53,13 +31,14 @@ def eurostat_requests(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
             200,
             json={
                 "id": ["unit", "geo", "time"],
-                "size": [1, 1, 1],
+                "size": [1, 2, 2],
                 "dimension": {
                     "unit": {"category": {"index": {unit: 0}}},
-                    "geo": {"category": {"index": {"BE10": 0}}},
-                    "time": {"category": {"index": {"2024": 0}}},
+                    "geo": {"category": {"index": {"BE10": 0, "BE99": 1}}},
+                    "time": {"category": {"index": {"2024": 0, "1990": 1}}},
                 },
-                "value": {"0": 100.0 if unit == "EUR_HAB" else 120.0},
+                # Only the obsolete region has data for 1990.
+                "value": {"0": 100.0 if unit == "EUR_HAB" else 120.0, "3": 12.0},
             },
         )
 
@@ -71,6 +50,39 @@ def eurostat_requests(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
         ),
     )
     return seen
+
+
+def test_unmapped_panel_is_not_cached_as_a_success(
+    ingestion_api: ModuleType, eurostat_requests: list[httpx.Request]
+) -> None:
+    with ingestion_api.app.state.session_factory() as session, session.begin():
+        session.delete(session.get(Region, "BE10"))
+    request = IngestRequest(source="eurostat", dataset=DATASET)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(ingestion_api.ingest_data(request))
+    assert exc.value.status_code == 404
+    with ingestion_api.app.state.session_factory() as session, session.begin():
+        assert session.scalar(select(EurostatIndicator)) is None
+        session.add(Region(id="BE10", name="Brussels", level=2))
+    retry = asyncio.run(ingestion_api.ingest_data(request))
+    assert retry.status == "success"
+    assert retry.rows_inserted == 1
+    assert len(eurostat_requests) == 2
+
+
+def test_retry_recovers_an_empty_on_demand_panel(
+    ingestion_api: ModuleType, eurostat_requests: list[httpx.Request]
+) -> None:
+    slug = client_eurostat.eurostat_indicator_id(DATASET, {})
+    with ingestion_api.app.state.session_factory() as session, session.begin():
+        session.add(EurostatIndicator(indicator_id=slug, dataset=DATASET, filters="{}"))
+    request = IngestRequest(source="eurostat", dataset=DATASET)
+    repaired = asyncio.run(ingestion_api.ingest_data(request))
+    assert repaired.status == "success"
+    assert repaired.identifier == slug
+    assert repaired.rows_inserted == 1
+    assert asyncio.run(ingestion_api.ingest_data(request)).status == "already_downloaded"
+    assert len(eurostat_requests) == 1
 
 
 def test_different_filters_store_distinct_panels(
@@ -93,6 +105,9 @@ def test_different_filters_store_distinct_panels(
     with ingestion_api.app.state.session_factory() as session:
         indicators = session.scalars(select(EurostatIndicator)).all()
         assert {row.indicator_id for row in indicators} == {first.identifier, second.identifier}
+        for indicator in indicators:
+            assert indicator.min_year == indicator.max_year == 2024
+            assert "Coverage: 2024-2024" in indicator.notes
         values = session.scalars(select(EurostatIndicatorValue)).all()
         assert {row.indicator_id: row.value for row in values} == {
             first.identifier: 100.0,

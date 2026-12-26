@@ -6,11 +6,9 @@
 
 ## Short-term
 
-*
-
 ## Medium-term
 
-* **Agent eval harness:** a fixture table of prompts → asserted worker path / `last_worker_status` / answer-contains checks, run against the LangGraph in `agent/agent/graph.py`, as the regression net for prompt and routing changes.
+* **Agent eval harness** — Extend the SQL routing and news search worker tests to run prompts through the full LangGraph in `agent/agent/graph.py`. Assert the worker sequence, `last_worker_status` and key answer content for each prompt, including recovery after an on-demand download or a search failure.
 
 ## Long-term
 

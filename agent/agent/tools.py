@@ -299,7 +299,7 @@ def _make_collection_name(topic: str, sentiment: str) -> str:
     """Replicate the Qdrant collection naming used by ``downloader_general``.
 
     Args:
-        topic: Topic label (e.g. ``Economy Business and Finance``).
+        topic: Configured topic label (e.g. ``Economy, Business and Finance``).
         sentiment: ``positive`` or ``negative``.
 
     Returns:
@@ -341,24 +341,24 @@ def _sync_qdrant_search(
         top_k: Total number of articles to return after merging collections.
 
     Returns:
-        Dict with an ``articles`` key listing top results, or a ``message``
-        explaining why no collections matched.
+        Dict with ``articles`` ranked by score. If no results are available,
+        ``message`` indicates no matching collections and ``error`` a failed search.
     """
     qdrant = _get_qdrant_client()
 
     collections_response = qdrant.get_collections()
     all_collections = [c.name for c in collections_response.collections]
 
-    target_collections: list[str] = []
-    if topic_filter and sentiment_filter:
-        name = _make_collection_name(topic_filter, sentiment_filter)
-        if name in all_collections:
-            target_collections = [name]
-    elif topic_filter:
-        for sent in ("positive", "negative"):
-            name = _make_collection_name(topic_filter, sent)
-            if name in all_collections:
-                target_collections.append(name)
+    if sentiment_filter:
+        sentiment_filter = sentiment_filter.strip().lower()
+    if topic_filter:
+        # A missing comma in a model-generated topic changes the Webhose
+        # collection name. Recover the writer's exact label from the config.
+        topics = {t.lower().replace(",", ""): t for t in get_news_topics()}
+        topic = topics.get(topic_filter.strip().lower().replace(",", ""), topic_filter)
+        sentiments = [sentiment_filter] if sentiment_filter else ["positive", "negative"]
+        names = {_make_collection_name(topic, sent) for sent in sentiments}
+        target_collections = [c for c in all_collections if c in names]
     elif sentiment_filter:
         suffix = f"_{sentiment_filter}{NEWS_COLLECTION_SUFFIX}"
         target_collections = [c for c in all_collections if c.endswith(suffix)]
@@ -374,8 +374,10 @@ def _sync_qdrant_search(
     if not target_collections:
         return {"articles": [], "message": "No matching collections found."}
 
-    per_coll = max(1, top_k // len(target_collections) + 1)
+    # One collection can contain all of the global top K. Splitting the limit
+    # between collections would discard those hits before we compare scores.
     all_results: list[dict] = []
+    failed = 0
 
     for coll_name in target_collections:
         try:
@@ -383,7 +385,7 @@ def _sync_qdrant_search(
                 resp = qdrant.query_points(
                     collection_name=coll_name,
                     query=query_embedding,
-                    limit=per_coll,
+                    limit=top_k,
                     with_payload=True,
                     with_vectors=False,
                 )
@@ -392,13 +394,13 @@ def _sync_qdrant_search(
                 hits = qdrant.search(
                     collection_name=coll_name,
                     query_vector=query_embedding,
-                    limit=per_coll,
+                    limit=top_k,
                     with_payload=True,
                 )
 
             for hit in hits:
                 payload = hit.payload or {}
-                article = payload.get("article", {})
+                article = payload.get("article") or {}
                 all_results.append(
                     {
                         "score": getattr(hit, "score", 0),
@@ -408,13 +410,19 @@ def _sync_qdrant_search(
                         "published": article.get("published", ""),
                         "sentiment": payload.get("sentiment", ""),
                         "topic": payload.get("topic", ""),
-                        "source": article.get("thread", {}).get("site", ""),
+                        "source": (article.get("thread") or {}).get("site", ""),
                         "collection": coll_name,
                     }
                 )
         except Exception as exc:
+            failed += 1
             logger.warning("Qdrant search failed for %s: %s", coll_name, exc)
 
+    if failed and not all_results:
+        return {
+            "articles": [],
+            "error": f"Qdrant search failed for {failed} of {len(target_collections)} collections.",
+        }
     all_results.sort(key=lambda x: x.get("score", 0), reverse=True)
     return {"articles": all_results[:top_k]}
 
@@ -487,9 +495,9 @@ async def web_search(
 async def ingest_data(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Ask ``downloader_extra`` to ingest one unit of data into Postgres.
 
-    The unified ``/ingest`` endpoint dispatches on ``payload["source"]``
-    (``worldbank`` / ``yahoo`` / ``binance``); the caller builds the
-    source-specific body (indicator_id+db_id, ticker, or symbol).
+    The unified ``/ingest`` endpoint dispatches on ``payload["source"]``.
+    The caller supplies the indicator and database IDs, ticker, pair symbol,
+    FRED series ID or Eurostat dataset and filters.
 
     Args:
         payload: The ``/ingest`` request body, including a ``source`` key.

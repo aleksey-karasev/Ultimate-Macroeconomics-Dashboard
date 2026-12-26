@@ -7,7 +7,6 @@ so this is a trimmed copy of ``downloader_general``'s client: it pages the
 Null observations are kept (``skipBlanks=False`` parity).
 """
 
-import json
 import logging
 from typing import Any, Optional
 
@@ -32,6 +31,44 @@ def build_async_client() -> httpx.AsyncClient:
     )
 
 
+def _parse_list_page(
+    response: httpx.Response, page: int, expected_pages: int
+) -> tuple[int, list[dict[str, Any]]]:
+    """Accept an empty first result, but never silently truncate a paged download."""
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+
+    invalid = httpx.DecodingError(
+        f"Invalid World Bank response for page {page}", request=response.request
+    )
+    if not isinstance(payload, list) or len(payload) < 2:
+        # Unknown indicators can return an XML error or a single JSON message.
+        if page == 1:
+            return 1, []
+        raise invalid
+
+    header, rows = payload[:2]
+    if not isinstance(header, dict):
+        raise invalid
+    try:
+        current = int(header.get("page", page))
+        pages = int(header.get("pages", expected_pages))
+    except (ValueError, TypeError) as exc:
+        raise invalid from exc
+
+    if current != page or (page > 1 and pages != expected_pages):
+        raise invalid
+    if page == 1 and pages in (0, 1) and (rows is None or rows == []):
+        return 1, []
+    if pages < page or not isinstance(rows, list) or not rows:
+        raise invalid
+    if not all(isinstance(row, dict) for row in rows):
+        raise invalid
+    return pages, rows
+
+
 async def _fetch_list(
     client: httpx.AsyncClient,
     path: str,
@@ -45,26 +82,18 @@ async def _fetch_list(
         params: Extra query parameters merged with ``format``/``per_page``.
 
     Returns:
-        Every record across all pages; empty list on an XML error payload.
+        All records, or an empty list for an XML error on the first page.
     """
     query: dict[str, Any] = {"format": "json", "per_page": _PER_PAGE}
     query.update(params or {})
-    page = 1
+    page = pages = 1
     records: list[dict[str, Any]] = []
-    while True:
+    while page <= pages:
         query["page"] = page
         resp = await client.get(f"{WB_API_BASE}/{path}", params=query)
         resp.raise_for_status()
-        try:
-            payload = resp.json()
-        except (json.JSONDecodeError, ValueError):
-            break
-        if not isinstance(payload, list) or len(payload) < 2 or payload[1] is None:
-            break
-        header, page_records = payload[0], payload[1]
+        pages, page_records = _parse_list_page(resp, page, pages)
         records.extend(page_records)
-        if page >= int(header.get("pages", 1)):
-            break
         page += 1
     return records
 
@@ -74,6 +103,8 @@ async def aggregate_codes(client: httpx.AsyncClient) -> set[str]:
     global _aggregate_codes_cache
     if _aggregate_codes_cache is None:
         countries = await _fetch_list(client, "country")
+        if not countries:
+            raise httpx.DecodingError("World Bank returned an empty country catalogue")
         _aggregate_codes_cache = {
             country["id"]
             for country in countries
@@ -98,7 +129,7 @@ async def fetch_indicator_data(
     rows: list[dict[str, Any]] = []
     for record in records:
         iso3 = record.get("countryiso3code", "")
-        if len(iso3) != 3 or iso3 in aggregates:
+        if not isinstance(iso3, str) or len(iso3) != 3 or iso3 in aggregates:
             continue
         try:
             year = int(record["date"])

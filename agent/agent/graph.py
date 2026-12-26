@@ -399,42 +399,42 @@ class MacroSupervisorAgent:
             }
 
 
-def _detect_market_needs_download(previous_steps: list[dict]) -> str | None:
-    """Decide whether an empty SQL result means an untracked Yahoo/Binance asset.
+def _lookup_tables(query: str) -> set[str]:
+    """Recognize the plain and public-qualified FROM/JOIN targets in worker queries."""
+    # A model may refer to another query inside a string or a SQL comment.
+    sql = re.sub(r"'(?:''|[^'])*'|--[^\n]*|/\*.*?\*/", " ", query, flags=re.DOTALL)
+    return set(re.findall(r'\b(?:from|join)\s+(?:"?public"?\.)?"?(\w+)', sql.lower()))
 
-    Unlike World Bank (which has the ``database_indicators`` master catalogue),
-    Yahoo and Binance have no catalogue: the only signal that an asset can be
-    downloaded on demand is that a lookup against its ``*_metadata`` /
-    ``*_historical_prices`` tables came back empty. To avoid a false positive
-    when the asset *is* tracked but simply has no rows for the requested filter,
-    we suppress the signal if any ``*_metadata`` step returned rows.
 
-    Args:
-        previous_steps: The sql_agent's executed steps (each with ``query`` and
-            ``result``), in order.
+def _detect_missing_source(previous_steps: list[dict]) -> str | None:
+    """Identify a missing market asset or regional indicator from the last lookup.
 
-    Returns:
-        ``"yahoo"`` / ``"binance"`` when the empty result looks like an
-        untracked asset, otherwise ``None``.
+    Tickers and pairs can be queried directly. Regional downloads require an
+    empty indicator lookup, since missing observations for a year or region
+    say nothing about whether the indicator has already been ingested.
     """
-
-    def touched(substr: str) -> bool:
-        return any(substr in s["query"].lower() for s in previous_steps)
-
-    def meta_found(table: str) -> bool:
-        return any(
-            table in s["query"].lower() and s["result"].get("row_count", 0) > 0
-            for s in previous_steps
-        )
-
-    if (touched("yahoo_metadata") or touched("yahoo_historical_prices")) and not meta_found(
-        "yahoo_metadata"
+    if not previous_steps:
+        return None
+    last = previous_steps[-1]
+    if last["result"].get("error") or last["result"].get("row_count") != 0:
+        return None
+    tables = _lookup_tables(last["query"])
+    for source, metadata, observations in (
+        ("yahoo", "yahoo_metadata", "yahoo_historical_prices"),
+        ("binance", "binance_metadata", "binance_historical_prices"),
+        ("fred", "fred_state_indicators", "fred_state_indicator_values"),
+        ("eurostat", "eurostat_indicators", "eurostat_indicator_values"),
     ):
-        return "yahoo"
-    if (touched("binance_metadata") or touched("binance_historical_prices")) and not meta_found(
-        "binance_metadata"
-    ):
-        return "binance"
+        if source in {"fred", "eurostat"} and observations in tables:
+            continue
+        if metadata not in tables and observations not in tables:
+            continue
+        if any(
+            step["result"].get("row_count", 0) > 0 and metadata in _lookup_tables(step["query"])
+            for step in previous_steps[:-1]
+        ):
+            continue
+        return source
     return None
 
 
@@ -453,13 +453,14 @@ class SQLAgent:
             return ""
         parts: list[str] = []
         for i, step in enumerate(previous_steps, 1):
+            header = f"--- Step {i} ---\nThought: {step['thought']}\nQuery: {step['query']}\n"
+            if error := step["result"].get("error"):
+                parts.append(f"{header}Query failed: {str(error)[:500]}")
+                continue
             rows = step["result"].get("rows", [])
             sample = rows[:5]
             parts.append(
-                f"--- Step {i} ---\n"
-                f"Thought: {step['thought']}\n"
-                f"Query: {step['query']}\n"
-                f"Rows returned: {step['result'].get('row_count', 0)}\n"
+                f"{header}Rows returned: {step['result'].get('row_count', 0)}\n"
                 f"Columns: {step['result'].get('columns', [])}\n"
                 f"Sample rows (first 5): {json.dumps(sample, default=str)[:1500]}"
             )
@@ -474,8 +475,6 @@ class SQLAgent:
             structured_llm = self.llm.with_structured_output(SQLGeneration)
 
             previous_steps: list[dict] = []
-            final_result = None
-
             for step_num in range(1, self.MAX_SQL_STEPS + 1):
                 prompt = sql_agent_step_prompt(
                     schema_text=schema_text,
@@ -487,21 +486,6 @@ class SQLAgent:
 
                 result = await run_sql_query(gen.sql_query)
 
-                if result.get("error"):
-                    previous_steps.append(
-                        {
-                            "thought": gen.thought_process,
-                            "query": gen.sql_query,
-                            "result": {
-                                "error": result["error"],
-                                "rows": [],
-                                "row_count": 0,
-                                "columns": [],
-                            },
-                        }
-                    )
-                    continue
-
                 previous_steps.append(
                     {
                         "thought": gen.thought_process,
@@ -510,8 +494,7 @@ class SQLAgent:
                     }
                 )
 
-                if gen.is_final_step:
-                    final_result = result
+                if gen.is_final_step and not result.get("error"):
                     logger.info(
                         "sql_agent: final step reached at step %d — %d rows",
                         step_num,
@@ -519,28 +502,33 @@ class SQLAgent:
                     )
                     break
 
-            if final_result is None:
-                for step in reversed(previous_steps):
-                    if step["result"].get("rows"):
-                        final_result = step["result"]
-                        break
+            # Do not promote earlier catalogue rows to data when the last
+            # query failed or returned nothing after exhausting the step budget.
+            final_result = previous_steps[-1]["result"]
+            if error := final_result.get("error"):
+                return {
+                    "worker_results": [f"SQL_AGENT ERROR: {error}"],
+                    "last_worker_status": "ERROR",
+                    "trace": [f"sql_agent: query failed after {len(previous_steps)} steps"],
+                }
 
-            if final_result is None or not final_result.get("rows"):
+            if not final_result.get("rows"):
                 step_lines = []
                 indicator_match_step: dict | None = None
                 for i, s in enumerate(previous_steps):
                     err = s["result"].get("error")
                     info = err if err else f"{s['result'].get('row_count', 0)} rows"
                     step_lines.append(f"  Step {i + 1}: {s['query'][:120]} -> {info}")
-                    query_lower = s["query"].lower()
                     if (
-                        "world_bank_database_indicators" in query_lower
+                        "world_bank_database_indicators" in _lookup_tables(s["query"])
                         and s["result"].get("row_count", 0) > 0
                     ):
                         indicator_match_step = s
                 steps_summary = "\n".join(step_lines)
 
-                if indicator_match_step is not None:
+                if indicator_match_step is not None and "world_bank_indicators" in _lookup_tables(
+                    previous_steps[-1]["query"]
+                ):
                     candidate_rows = indicator_match_step["result"].get("rows", [])[:5]
                     db_id_match = re.search(
                         r"database_id\s*=\s*(\d+)",
@@ -580,32 +568,24 @@ class SQLAgent:
                         ],
                     }
 
-                market_source = _detect_market_needs_download(previous_steps)
-                if market_source is not None:
-                    if market_source == "yahoo":
-                        asset_kind = "ticker"
-                        infer_hint = "the Yahoo ticker (e.g. Apple → AAPL, S&P 500 → ^GSPC)"
-                    else:
-                        asset_kind = "spot pair"
-                        infer_hint = (
-                            "the FULL Binance pair symbol, USDT-quoted "
-                            "(e.g. Bitcoin → BTCUSDT, Solana → SOLUSDT)"
-                        )
+                source = _detect_missing_source(previous_steps)
+                if source is not None:
+                    identifier = {
+                        "yahoo": "Yahoo ticker",
+                        "binance": "full USDT-quoted Binance spot pair symbol",
+                        "fred": "representative single-state FRED series_id",
+                        "eurostat": "Eurostat dataset code and dimension filters",
+                    }[source]
                     return {
                         "worker_results": [
-                            f"SQL_AGENT NEEDS_DOWNLOAD (source={market_source}): the "
-                            f"requested {asset_kind} is not present in "
-                            f"`{market_source}_metadata` — it is not tracked yet but "
-                            f"CAN be downloaded on demand (there is no master "
-                            f"catalogue for {market_source}).\n"
-                            f"Route to downloader_agent with source={market_source} "
-                            f"and {infer_hint} for the asset the user named, then "
-                            f"retry sql_agent.\n"
+                            f"SQL_AGENT NEEDS_DOWNLOAD (source={source}): no matching data.\n"
+                            f"Route to downloader_agent with source={source} and the "
+                            f"{identifier} for the request, then retry sql_agent.\n"
                             f"Steps taken:\n{steps_summary}"
                         ],
                         "last_worker_status": "NEEDS_DOWNLOAD",
                         "trace": [
-                            f"sql_agent: NEEDS_DOWNLOAD (source={market_source}, "
+                            f"sql_agent: NEEDS_DOWNLOAD (source={source}, "
                             f"{len(previous_steps)} steps)"
                         ],
                     }

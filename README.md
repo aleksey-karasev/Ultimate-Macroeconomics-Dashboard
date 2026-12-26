@@ -20,7 +20,7 @@ Technical stack (not exhaustive):
 ![Plotly](https://img.shields.io/badge/Plotly-%233F4F75.svg?style=for-the-badge&logo=plotly&logoColor=white)
 ![DuckDuckGo](https://img.shields.io/badge/duckduckgo-de5833?style=for-the-badge&logo=duckduckgo&logoColor=white)
 
-[`Ultimate Macroeconomics Dashboard`](https://github.com/alexveider1/Ultimate-Macroeconomics-Dashboard) is an AI-powered macroeconomic analytics tool: a **multi-page Streamlit dashboard** talking directly to Postgres + Qdrant and to FastAPI micro-services for the AI analyst, forecasting, clustering, on-demand data ingestion, document conversion, and a sandboxed Python executor, plus an NVIDIA Triton Inference Server hosting all model inference. It covers World Bank, Yahoo Finance, Binance crypto, FRED US-state and Eurostat EU-regional (NUTS-2) data, plus a **30 000+** article news RAG corpus — **70+** World Bank indicators, **90+** Yahoo Finance tickers, and **150+** prebuilt charts.
+[`Ultimate Macroeconomics Dashboard`](https://github.com/aleksey-karasev/Ultimate-Macroeconomics-Dashboard) is an AI-powered macroeconomic analytics tool: a **multi-page Streamlit dashboard** talking directly to Postgres + Qdrant and to FastAPI micro-services for the AI analyst, forecasting, clustering, on-demand data ingestion, document conversion, and a sandboxed Python executor, plus an NVIDIA Triton Inference Server hosting all model inference. It covers World Bank, Yahoo Finance, Binance crypto, FRED US-state and Eurostat EU-regional (NUTS-2) data, plus a **30 000+** article news RAG corpus — **70+** World Bank indicators, **90+** Yahoo Finance tickers, and **150+** prebuilt charts.
 
 ## Images
 
@@ -65,8 +65,8 @@ The stack is a set of `Docker` containers following a strict micro-service desig
 Prerequisites: Docker (with the Compose plugin) and a working **NVIDIA GPU + the NVIDIA Container Toolkit** — the `triton` service reserves the GPU for all model inference.
 
 ```bash
-# 1. Clone repo (pin a released version with --branch, e.g. v0.18)
-git clone --branch v0.18 https://github.com/alexveider1/Ultimate-Macroeconomics-Dashboard
+# 1. Clone repo (pin a released version with --branch, e.g. v0.19)
+git clone --branch v0.19 https://github.com/aleksey-karasev/Ultimate-Macroeconomics-Dashboard
 cd Ultimate-Macroeconomics-Dashboard/
 
 # 2. Create the `.env` file (fill in your secrets)

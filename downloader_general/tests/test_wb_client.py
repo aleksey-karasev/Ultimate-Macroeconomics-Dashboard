@@ -79,6 +79,48 @@ def test_fetch_list_stops_on_xml_error():
     assert records == []
 
 
+def test_bad_second_page_retries_only_that_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(wb_client, "_PAGE_RETRY_BASE_DELAY", 0.0)
+    pages: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = request.url.params["page"]
+        pages.append(page)
+        if len(pages) == 2:
+            return httpx.Response(200, text="<wb:error>temporary failure</wb:error>")
+        return httpx.Response(200, json=[{"page": page, "pages": "2"}, [{"id": page}]])
+
+    records = _run(handler, lambda c: wb_client._fetch_list(c, "source"))
+    assert records == [{"id": "1"}, {"id": "2"}]
+    assert pages == ["1", "2", "2"]
+
+
+@pytest.mark.parametrize("bad_page", [None, [], [{"id": "repeated"}]])
+def test_incomplete_pagination_never_returns_partial_data(
+    monkeypatch: pytest.MonkeyPatch, bad_page: list[dict] | None
+) -> None:
+    monkeypatch.setattr(wb_client, "_PAGE_RETRY_BASE_DELAY", 0.0)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params["page"] == "1":
+            return httpx.Response(200, json=[{"page": 1, "pages": 2}, [{"id": "a"}]])
+        return httpx.Response(200, json=[{"page": 1 if bad_page else 2, "pages": 2}, bad_page])
+
+    with pytest.raises(httpx.DecodingError):
+        _run(handler, lambda c: wb_client._fetch_list(c, "source"))
+
+
+def test_empty_country_list_is_not_cached() -> None:
+    replies = iter([[], _COUNTRIES])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[{"pages": 1}, next(replies)])
+
+    with pytest.raises(httpx.DecodingError):
+        _run(handler, wb_client.aggregate_codes)
+    assert _run(handler, wb_client.aggregate_codes) == {"WLD"}
+
+
 def test_fetch_sources_sends_databid():
     seen = {}
 
@@ -133,6 +175,7 @@ def test_fetch_indicator_data_filters_and_keeps_nulls():
         {"countryiso3code": "USA", "date": "2021", "value": None},  # null kept
         {"countryiso3code": "WLD", "date": "2020", "value": 84.0},  # aggregate dropped
         {"countryiso3code": "ZH", "date": "2020", "value": 1.0},  # 2-char dropped
+        {"countryiso3code": None, "date": "2020", "value": 1.0},
         {"countryiso3code": "USA", "date": "n/a", "value": 9.0},  # bad date dropped
     ]
 

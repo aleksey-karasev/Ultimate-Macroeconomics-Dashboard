@@ -187,11 +187,7 @@ class RAGSearchPlan(BaseModel):
     )
     topic_filter: str | None = Field(
         default=None,
-        description=(
-            "Optional topic filter. One of: Economy Business and Finance, "
-            "Science and Technology, Politics, Disaster and Accident, "
-            "Education, Environment, Health, Social Issue."
-        ),
+        description="Optional topic filter. Copy a label from AVAILABLE TOPICS exactly.",
     )
     sentiment_filter: str | None = Field(
         default=None,

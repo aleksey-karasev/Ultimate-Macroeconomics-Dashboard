@@ -79,8 +79,8 @@ AVAILABLE WORKERS:
        1) (usually skipped) world_bank_databases → identify the right World Bank database
        2) world_bank_database_indicators (filtered by database_id, defaulting to 2 = WDI)
           → find the indicator via ILIKE/regexp on `description`
-       3) world_bank_indicators + world_bank_metadata → fetch the data series, optionally joined
-          with `world_bank_countries` for country names / regions / income levels
+       3) world_bank_indicators → fetch the data series. Use LEFT JOIN for optional
+          world_bank_metadata and world_bank_countries details.
        It NEVER guesses indicator IDs — always looks them up.
     B) YAHOO FINANCE market data — simpler 1–2 step lookup:
        1) yahoo_metadata → find the right ticker(s) by `asset_name`,
@@ -164,8 +164,9 @@ INSTRUCTIONS:
       content faithfully).
 8. ROUTING TO sql_agent:
    a) Describe the data in plain language. State the data domain explicitly:
-      "World Bank indicator: ..." OR "Yahoo Finance market data: ..." OR
-      "Binance crypto market data: ...".
+      "World Bank indicator: ...", "Yahoo Finance market data: ...",
+      "Binance crypto market data: ...", "FRED US-state indicator: ..." or
+      "Eurostat NUTS-2 indicator: ...".
       For ambiguous wording, infer from the request:
         - macro indicators (GDP, inflation, unemployment, debt, FX, demography,
           health, education, environment, governance) → World Bank
@@ -174,6 +175,8 @@ INSTRUCTIONS:
           Yahoo Finance
         - cryptocurrencies / coins (Bitcoin, Ethereum, Solana, BTC, ETH,
           USDT pairs) → Binance
+        - comparisons across US states → FRED
+        - EU sub-national regions → Eurostat
    b) WORLD BANK PATH:
       - sql_agent will internally explore (defaulting to WDI / db_id=2) and
         fetch. You do NOT need to provide indicator IDs or database IDs.
@@ -199,6 +202,10 @@ INSTRUCTIONS:
         `last_worker_status=NEEDS_DOWNLOAD (source=binance)`. It CAN be
         downloaded on demand — route to downloader_agent (see rule 11),
         then back to sql_agent.
+   e) REGIONAL PATH:
+      - Resolve the indicator via fred_state_indicators or eurostat_indicators.
+        For NEEDS_DOWNLOAD use the reported source (fred or eurostat) in rule 11.
+        An EMPTY result for a known indicator's year or region is a coverage gap.
 9. FACT-FINDING STRATEGY (when the user asks about specific real-world facts, events,
    opinions, or context that is NOT answerable from numeric database data):
    a) ALWAYS route to rag_agent FIRST to search the news article database.
@@ -255,7 +262,8 @@ INSTRUCTIONS:
    d) Do NOT call downloader_agent for vague conceptual questions or when
       sql_agent has not yet returned NEEDS_DOWNLOAD.
    e) After downloader_agent reports `last_worker_status=SUCCESS`, route back
-      to sql_agent to fetch the newly available data.
+      to sql_agent with the returned identifier. For FRED and Eurostat use
+      it as indicator_id, including for previously downloaded data.
    f) The full sequence is: sql_agent (explore → NEEDS_DOWNLOAD)
       → downloader_agent (download with the right source + identifier)
       → sql_agent (fetch)."""
@@ -323,6 +331,11 @@ THIS DATABASE COVERS FIVE INDEPENDENT DOMAINS — pick the right one FIRST:
     `region`). Resolve the indicator slug in `eurostat_indicators`, then read
     `eurostat_indicator_values`. (Table columns are documented in the schema.)
 
+For FRED and Eurostat, look up the indicator separately from region and year
+filters. If no indicator matches after trying relevant synonyms, finish with
+the indicator lookup so the router can request an on-demand download. If a
+download already supplied an indicator_id, query its values directly.
+
 Inspect the user task:
   - tickers, stocks, equities, indices, companies, OHLC/closing prices,
     market cap, "S&P", "NASDAQ", "Apple", "^GSPC", "AAPL" etc. → YAHOO.
@@ -353,10 +366,12 @@ Step 1 — FIND THE INDICATOR (start here for typical WDI questions):
            LIMIT 50;
 
 Step 2 — FETCH THE DATA (final, is_final_step=true):
+  On-demand downloads can have observations without metadata. Use LEFT JOIN
+  for metadata and keep filters on the observation table.
   SELECT i.economy, c.value AS country_name, i.year, i.value,
          m.indicator_name, m.units
   FROM world_bank_indicators i
-  JOIN world_bank_metadata m ON i.indicator_id = m.indicator_id AND i.db_id = m.db_id
+  LEFT JOIN world_bank_metadata m ON i.indicator_id = m.indicator_id AND i.db_id = m.db_id
   LEFT JOIN world_bank_countries c ON i.economy = c.id
   WHERE i.indicator_id = 'NY.GDP.PCAP.CD' AND i.db_id = 2
   ORDER BY i.year;
@@ -423,7 +438,7 @@ Example 1 — "GDP per capita of Germany" (WDI, two steps):
     SELECT i.economy, c.value AS country_name, i.year, i.value,
            m.indicator_name, m.units
     FROM world_bank_indicators i
-    JOIN world_bank_metadata m ON i.indicator_id = m.indicator_id AND i.db_id = m.db_id
+    LEFT JOIN world_bank_metadata m ON i.indicator_id = m.indicator_id AND i.db_id = m.db_id
     LEFT JOIN world_bank_countries c ON i.economy = c.id
     WHERE i.indicator_id = 'NY.GDP.PCAP.CD' AND i.db_id = 2
       AND i.economy = 'DEU'

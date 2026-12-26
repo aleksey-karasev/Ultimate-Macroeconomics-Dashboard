@@ -18,7 +18,7 @@ so ``Base.metadata.create_all`` is a no-op against the tables that already exist
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -210,7 +210,7 @@ SourceLiteral = Literal["worldbank", "yahoo", "binance", "fred", "eurostat"]
 
 
 class IngestRequest(BaseModel):
-    """Body for ``POST /ingest`` — one of three sources.
+    """Body for ``POST /ingest`` — one of five sources.
 
     ``source`` selects which id fields are required:
 
@@ -226,6 +226,8 @@ class IngestRequest(BaseModel):
     ``source`` defaults to ``worldbank`` so the historical World-Bank-only
     request body (``{indicator_id, db_id}``) keeps working unchanged.
     """
+
+    model_config = ConfigDict(str_strip_whitespace=True)
 
     source: SourceLiteral = "worldbank"
     indicator_id: str | None = None
@@ -261,9 +263,8 @@ class IngestResponse(BaseModel):
 
     Args:
         source: Which source served the request (echo of the request).
-        identifier: The id that was ingested — ``indicator_id`` / ``ticker`` /
-            ``symbol`` depending on ``source``.
-        db_id: World Bank database id; ``None`` for yahoo / binance.
+        identifier: The stored indicator ID, ticker or symbol for subsequent SQL queries.
+        db_id: World Bank database id, otherwise ``None``.
         rows_inserted: Number of price/observation rows written; ``0`` when the
             data was already present.
         status: ``success`` or ``already_downloaded``.

@@ -5,9 +5,13 @@ are driven with ``asyncio.run`` so no pytest-asyncio plugin is required.
 """
 
 import asyncio
+from types import ModuleType
 
+from fastapi import HTTPException
 import httpx
 import pytest
+from schema import IngestRequest, MacroIndicator
+from sqlalchemy import select
 import wb_client
 
 
@@ -50,12 +54,57 @@ def test_aggregate_codes_cached():
     assert calls["n"] == 1  # /country fetched once, then cached
 
 
+def test_empty_country_list_is_not_cached() -> None:
+    replies = iter([[], _COUNTRIES])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[{"pages": 1}, next(replies)])
+
+    with pytest.raises(httpx.DecodingError):
+        _run(handler, wb_client.aggregate_codes)
+    assert _run(handler, wb_client.aggregate_codes) == {"WLD"}
+
+
+def test_failed_second_page_leaves_the_indicator_available_for_retry(
+    ingestion_api: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pages: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/country"):
+            return httpx.Response(200, json=[{"pages": 1}, _COUNTRIES])
+        page = int(request.url.params["page"])
+        pages.append(page)
+        if len(pages) == 2:
+            return httpx.Response(200, text="<wb:error>temporary failure</wb:error>")
+        row = {"countryiso3code": "USA", "date": str(2020 + page), "value": 1.0}
+        return httpx.Response(200, json=[{"page": page, "pages": 2}, [row]])
+
+    monkeypatch.setattr(
+        wb_client,
+        "build_async_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    request = IngestRequest(indicator_id="NY.GDP.PCAP.CD", db_id=2)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(ingestion_api.ingest_data(request))
+    assert exc.value.status_code == 502
+    with ingestion_api.app.state.session_factory() as session:
+        assert session.scalar(select(MacroIndicator)) is None
+
+    result = asyncio.run(ingestion_api.ingest_data(request))
+    assert result.rows_inserted == 2
+    assert asyncio.run(ingestion_api.ingest_data(request)).status == "already_downloaded"
+    assert pages == [1, 2, 1, 2]
+
+
 def test_fetch_indicator_data_filters_and_keeps_nulls():
     data_records = [
         {"countryiso3code": "USA", "date": "2020", "value": 21.0},
         {"countryiso3code": "USA", "date": "2021", "value": None},  # null kept
         {"countryiso3code": "WLD", "date": "2020", "value": 84.0},  # aggregate dropped
         {"countryiso3code": "ZH", "date": "2020", "value": 1.0},  # 2-char dropped
+        {"countryiso3code": None, "date": "2020", "value": 1.0},
         {"countryiso3code": "USA", "date": "bad", "value": 9.0},  # bad date dropped
     ]
 

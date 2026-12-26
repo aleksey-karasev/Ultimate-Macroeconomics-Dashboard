@@ -4,6 +4,21 @@ All notable changes to **Ultimate Macroeconomics Dashboard** are documented in t
 
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.19]
+
+### Fixed
+
+- **AI analyst.** When the final SQL query fails or returns no rows, the analyst no longer presents earlier catalogue entries as data. It can request missing FRED and Eurostat indicators without triggering downloads for gaps in a specific year or region.
+- **News search.** The analyst ranks articles across all matching collections, even when the best results come from one source. It keeps results from available collections and distinguishes search failures from searches with no matches.
+- **On-demand downloads.** All five sources reject blank identifiers. Yahoo Finance and FRED reuse stored identifiers across case variations so follow-up queries can find existing data.
+- **World Bank imports.** The bulk downloader retries missing, repeated or malformed pages. If a later page is invalid, on-demand imports return HTTP 502 without saving a partial series. The analyst can also retrieve observations that lack metadata.
+- **Eurostat imports.** Coverage dates now reflect only regions in the catalogue. Imports with no matching regions return HTTP 404, and retrying an empty on-demand import can restore its data.
+
+### Added
+
+- [Shared coding agent workflows](.agents/README.md) for tracing code with Graphify, checking services and formatting Python with Ruff.
+- Regression tests for SQL routing, news search, data imports and the developer tools.
+
 ## [v0.18]
 
 ### Fixed

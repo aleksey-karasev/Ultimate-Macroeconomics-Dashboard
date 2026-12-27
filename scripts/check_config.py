@@ -26,13 +26,14 @@ def _validate_image(reference: str, location: str) -> None:
 
 
 def check_images() -> int:
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text(encoding="utf-8"))
     checked = 0
-    for service_name, service in compose["services"].items():
-        image = service.get("image")
-        if image:
-            _validate_image(image, f"docker-compose.yaml service {service_name}")
-            checked += 1
+    for filename in ("docker-compose.yaml", "docker-compose.langfuse-migration.yaml"):
+        compose = yaml.safe_load((ROOT / filename).read_text(encoding="utf-8"))
+        for service_name, service in compose["services"].items():
+            image = service.get("image")
+            if image:
+                _validate_image(image, f"{filename} service {service_name}")
+                checked += 1
 
     for dockerfile in sorted(ROOT.glob("*/Dockerfile")):
         for line_number, line in enumerate(

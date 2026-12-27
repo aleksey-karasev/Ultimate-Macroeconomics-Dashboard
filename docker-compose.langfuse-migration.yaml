@@ -1,0 +1,51 @@
+# One-time v3 bucket migration only. Stop v3 writers first, then follow README.md.
+services:
+  langfuse_minio:
+    image: cgr.dev/chainguard/minio@sha256:3b6e40c30ecd5cea627e382ff0b82ca841f58c52294578787043ee80c8ef7c82
+    entrypoint: minio
+    command: server --address ":9000" /data
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: ${LANGFUSE_MINIO_PASSWORD:?Keep the v3 password until the copy is verified}
+    networks:
+      langfuse_storage:
+        aliases: [langfuse-minio]
+    volumes:
+      - langfuse_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  langfuse_copy:
+    image: rclone/rclone:1.75.2
+    networks: [langfuse_storage]
+    depends_on:
+      langfuse_minio:
+        condition: service_healthy
+      langfuse_seaweedfs:
+        condition: service_healthy
+    environment:
+      RCLONE_CONFIG_SOURCE_TYPE: s3
+      RCLONE_CONFIG_SOURCE_PROVIDER: Minio
+      RCLONE_CONFIG_SOURCE_ENDPOINT: http://langfuse-minio:9000
+      RCLONE_CONFIG_SOURCE_ACCESS_KEY_ID: minio
+      RCLONE_CONFIG_SOURCE_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD}
+      RCLONE_CONFIG_TARGET_TYPE: s3
+      RCLONE_CONFIG_TARGET_PROVIDER: Other
+      RCLONE_CONFIG_TARGET_ENDPOINT: http://langfuse-seaweedfs:9090
+      RCLONE_CONFIG_TARGET_REGION: us-east-1
+      RCLONE_CONFIG_TARGET_ACCESS_KEY_ID: langfuse
+      RCLONE_CONFIG_TARGET_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET_ACCESS_KEY}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        rclone copy --immutable --checksum source:langfuse target:langfuse
+        rclone check --download source:langfuse target:langfuse
+
+volumes:
+  # Never create an empty source volume if the Compose project name is wrong.
+  langfuse_minio_data:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME}_langfuse_minio_data

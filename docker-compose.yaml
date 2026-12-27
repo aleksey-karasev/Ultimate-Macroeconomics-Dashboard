@@ -99,6 +99,8 @@ services:
     image: ultimate_macroeconomics_dashboard-agent:0.15.0
     container_name: agent
     restart: unless-stopped
+    # The tracing SDK uploads chat attachments directly to SeaweedFS.
+    networks: [default, langfuse_storage]
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       QDRANT__SERVICE__API_KEY: ${QDRANT__SERVICE__API_KEY}
@@ -384,24 +386,30 @@ services:
   # --- Langfuse (LLM tracing / observability, self-hosted) -------------------
   # Independent observability stack. Core services (agent / downloader_general)
   # emit traces to langfuse_web but intentionally do NOT depend_on it, so a
-  # Langfuse outage never blocks the app — the SDK degrades to a no-op. Image
-  # tags mirror Langfuse's official self-host compose (the server is the `:3`
-  # line, versioned separately from the v4 Python SDK). Only langfuse_web is
-  # published to the host (:3000 UI); the rest are internal to the network.
+  # Langfuse outage never blocks the app. Upgrade existing v3 installations
+  # following README.md before starting v4 (database migrations + S3 copy).
   langfuse_worker:
-    image: langfuse/langfuse-worker:3.225.15
+    image: langfuse/langfuse-worker:4.105.0
     container_name: langfuse_worker
     restart: unless-stopped
-    depends_on: &langfuse-depends-on
-      db:
-        condition: service_healthy
-      langfuse_clickhouse:
-        condition: service_healthy
-      langfuse_redis:
-        condition: service_healthy
-      langfuse_minio:
+    networks: [default, langfuse_storage]
+    depends_on:
+      <<: &langfuse-stores
+        db:
+          condition: service_healthy
+        langfuse_clickhouse:
+          condition: service_healthy
+        langfuse_redis:
+          condition: service_healthy
+        langfuse_seaweedfs:
+          condition: service_healthy
+      # Web creates the ClickHouse events tables before the worker inspects them.
+      langfuse_web:
         condition: service_healthy
     environment: &langfuse-common-env
+      # Bind both Docker interfaces and loopback. The container hostname
+      # otherwise resolves to just one listener on a multi-network service.
+      HOSTNAME: "0.0.0.0"
       DATABASE_URL: postgresql://langfuse:${LANGFUSE_POSTGRES_PASSWORD}@db:5432/langfuse
       SALT: ${LANGFUSE_SALT}
       ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY}
@@ -417,31 +425,41 @@ services:
       REDIS_PORT: "6379"
       REDIS_AUTH: ${LANGFUSE_REDIS_AUTH}
       LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
-      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
-      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
-      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD}
-      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: &langfuse-s3-secret ${LANGFUSE_S3_SECRET_ACCESS_KEY:?See README.md before upgrading Langfuse from v3}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: &langfuse-s3-endpoint http://langfuse-seaweedfs:9090
       LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
       LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
       LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
-      LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
-      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
-      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD}
-      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: us-east-1
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: *langfuse-s3-secret
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: *langfuse-s3-endpoint
       LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
       LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
-      LANGFUSE_S3_MEDIA_UPLOAD_EXTERNAL_ENDPOINT: http://localhost:9090
+    healthcheck:
+      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3030/api/health" ]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
 
   langfuse_web:
-    image: langfuse/langfuse:3.225.15
+    image: langfuse/langfuse:4.105.0
     container_name: langfuse_web
     restart: unless-stopped
-    depends_on: *langfuse-depends-on
+    networks: [default, langfuse_storage]
+    depends_on: *langfuse-stores
     ports:
       - 3000:3000
     environment:
       <<: *langfuse-common-env
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET}
+      # The web image permits HTTP media previews on localhost. The agent
+      # connects via Docker DNS while preserving the signed Host header.
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://localhost:9090
+      LANGFUSE_S3_MEDIA_UPLOAD_INTERNAL_ENDPOINT: *langfuse-s3-endpoint
       # Auto-provision an org + project + login on first boot so the project
       # keys in .env work immediately (no manual UI setup). Idempotent.
       LANGFUSE_INIT_ORG_ID: umd
@@ -454,17 +472,15 @@ services:
       LANGFUSE_INIT_USER_NAME: Admin
       LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD}
     healthcheck:
-      # Langfuse's Next.js server binds to the container's own hostname IP (not
-      # 0.0.0.0 or loopback), so localhost / 127.0.0.1 both refuse — resolve the
-      # hostname at runtime via CMD-SHELL.
-      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://$(hostname):3000/api/public/health || exit 1" ]
+      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/api/public/health" ]
       interval: 30s
       timeout: 5s
       retries: 10
       start_period: 120s
 
   langfuse_clickhouse:
-    image: clickhouse/clickhouse-server:24.3.18.7
+    # Langfuse v4 requires ClickHouse >= 25.12.
+    image: clickhouse/clickhouse-server:26.3.62.3
     container_name: langfuse_clickhouse
     restart: unless-stopped
     user: "101:101"
@@ -498,35 +514,31 @@ services:
       timeout: 10s
       retries: 10
 
-  langfuse_minio:
-    # MinIO's Docker Hub image was withdrawn when the community edition moved
-    # to source-only distribution. Use the drop-in image from Langfuse's
-    # official Compose stack (includes sh + mc for the command/healthcheck).
-    image: cgr.dev/chainguard/minio@sha256:3b6e40c30ecd5cea627e382ff0b82ca841f58c52294578787043ee80c8ef7c82
-    container_name: langfuse_minio
+  langfuse_seaweedfs:
+    image: chrislusf/seaweedfs:4.59
+    container_name: langfuse_seaweedfs
     restart: unless-stopped
-    entrypoint: sh
-    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    # Single-node S3 with authenticated access and idempotent bucket creation.
+    command: mini -dir=/data -s3.port=9090 -admin.ui=false -webdav=false -master.telemetry=false
     environment:
-      MINIO_ROOT_USER: minio
-      MINIO_ROOT_PASSWORD: ${LANGFUSE_MINIO_PASSWORD}
+      AWS_ACCESS_KEY_ID: langfuse
+      AWS_SECRET_ACCESS_KEY: *langfuse-s3-secret
+      S3_BUCKET: langfuse
     networks:
-      default:
-        # MinIO (>= 2025 releases) rejects any request whose Host header is not
-        # an RFC-valid hostname with "InvalidRequest / invalid hostname" — and
-        # the container name "langfuse_minio" contains an underscore, so every
-        # S3 event/media upload from langfuse_web failed and no traces were
-        # persisted. Expose a hyphenated alias the S3 endpoints target instead.
-        aliases:
-          - langfuse-minio
+      langfuse_storage:
+        aliases: [langfuse-seaweedfs]
     ports:
-      # API on 9090 (media presigned URLs), console on 9091.
-      - 9090:9000
-      - 9091:9001
+      - 127.0.0.1:9090:9090
     volumes:
-      - langfuse_minio_data:/data
+      - langfuse_seaweedfs_data:/data
     healthcheck:
-      test: [ "CMD", "mc", "ready", "local" ]
+      # Gate ingestion on a signed HeadBucket, including on first boot.
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS --head --aws-sigv4 aws:amz:us-east-1:s3
+          --user "$${AWS_ACCESS_KEY_ID}:$${AWS_SECRET_ACCESS_KEY}"
+          "http://127.0.0.1:9090/$${S3_BUCKET}"
       interval: 5s
       timeout: 5s
       retries: 10
@@ -544,7 +556,7 @@ services:
   # (+ Triton's native metrics); Grafana visualises. Fully FOSS, no paid tiers.
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.119.0
+    image: otel/opentelemetry-collector-contrib:0.167.0
     container_name: otel-collector
     hostname: umd-otel-collector
     restart: unless-stopped
@@ -557,23 +569,22 @@ services:
       # docker_stats reads per-container metrics via the Docker Engine API over
       # the socket (moved here from the old netdata service).
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      # hostmetrics reads the host's /proc + /sys via this read-only root mount
+      # host_metrics reads the host's /proc + /sys via this read-only root mount
       # (root_path: /hostfs in the collector config). No `rslave` — WSL2 mounts
       # the host root `private` (the same caveat the old netdata service noted).
       - /:/hostfs:ro
 
   prometheus:
-    image: prom/prometheus:v3.1.0
+    image: prom/prometheus:v3.17.0
     container_name: prometheus
     hostname: umd-prometheus
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=15d
       - --web.enable-lifecycle
     ports:
-      - 9092:9090 # UI/API (host 9090/9091 are taken by langfuse_minio)
+      - 9092:9090 # UI/API (SeaweedFS uses host 9090)
     volumes:
       - ./_container_data/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -585,10 +596,11 @@ services:
       start_period: 20s
 
   blackbox_exporter:
-    image: prom/blackbox-exporter:v0.25.0
+    image: prom/blackbox-exporter:v0.30.0
     container_name: blackbox_exporter
     hostname: umd-blackbox
     restart: unless-stopped
+    networks: [default, langfuse_storage]
     command:
       - --config.file=/etc/blackbox_exporter/config.yml
     volumes:
@@ -601,7 +613,7 @@ services:
       start_period: 10s
 
   grafana:
-    image: grafana/grafana:11.4.0
+    image: grafana/grafana:13.4.1
     container_name: grafana
     hostname: umd-grafana
     restart: unless-stopped
@@ -611,11 +623,15 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      # The provisioned dashboards use the plugins bundled in the image.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
     ports:
       - 3001:3000 # UI (host 3000 is taken by langfuse_web)
     volumes:
       # Datasource + dashboard-provider provisioning, and the dashboard JSONs.
-      - ./_container_data/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./_container_data/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./_container_data/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./_container_data/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana_data:/var/lib/grafana # grafana.db + state
     healthcheck:
@@ -628,6 +644,9 @@ services:
 networks:
   default:
     driver: bridge
+  # Keep SeaweedFS's internal filer and master off the application network.
+  langfuse_storage:
+    driver: bridge
 
 volumes:
   postgres_data:
@@ -636,6 +655,6 @@ volumes:
   langfuse_clickhouse_data:
   langfuse_clickhouse_logs:
   langfuse_redis_data:
-  langfuse_minio_data:
+  langfuse_seaweedfs_data:
   prometheus_data:
   grafana_data:

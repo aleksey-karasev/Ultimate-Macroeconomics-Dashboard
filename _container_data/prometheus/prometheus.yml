@@ -3,7 +3,7 @@
 #
 # Scrapes:
 #   * otel-collector:8889  — per-container + host resource metrics (docker_stats
-#                            + hostmetrics, re-exported in Prometheus format)
+#                            + host_metrics, re-exported in Prometheus format)
 #   * blackbox_exporter    — HTTP + TCP health probes of every service (the
 #                            replacement for Netdata's go.d httpcheck/portcheck)
 #   * triton:8002/metrics  — Triton's native inference metrics (free — already
@@ -16,6 +16,11 @@
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
+
+storage:
+  tsdb:
+    retention:
+      time: 15d
 
 scrape_configs:
   # --- Container + host resource metrics (OpenTelemetry Collector) -----------
@@ -59,6 +64,8 @@ scrape_configs:
           - http://triton:8000/v2/health/ready
           - http://vector_db:6333/readyz
           - http://langfuse_web:3000/api/public/health
+          - http://langfuse_worker:3030/api/health
+          - http://langfuse_seaweedfs:9090/healthz
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -83,7 +90,6 @@ scrape_configs:
           - db:5432
           - langfuse_redis:6379
           - langfuse_clickhouse:8123
-          - langfuse_minio:9000
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target

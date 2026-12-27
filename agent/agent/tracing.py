@@ -15,8 +15,11 @@ one-container-one-copy convention.
 
 from __future__ import annotations
 
+import atexit
 import logging
 from typing import TYPE_CHECKING
+
+import httpx
 
 from agent.config import LangfuseConfig
 
@@ -26,6 +29,25 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _ENABLED: bool = False
+
+
+def route_local_media(client: httpx.Client, internal_host: str) -> None:
+    """Route this SDK client's local media requests through Docker DNS.
+
+    The web UI and SDK share presigned URLs. HTTPX builds the signed Host
+    header before request hooks run, so only change the connection address.
+    """
+
+    def route(request: httpx.Request) -> None:
+        url = request.url
+        if (
+            url.scheme == "http"
+            and url.netloc == b"localhost:9090"
+            and url.path.startswith("/langfuse/media/")
+        ):
+            request.url = url.copy_with(host=internal_host)
+
+    client.event_hooks["request"].append(route)
 
 
 def init_tracing(
@@ -59,6 +81,12 @@ def init_tracing(
         return False
 
     try:
+        http_client = None
+        if cfg.media_internal_host:
+            http_client = httpx.Client()
+            route_local_media(http_client, cfg.media_internal_host)
+            # The SDK flushes at exit before this caller-owned client closes.
+            atexit.register(http_client.close)
         Langfuse(
             public_key=public_key,
             secret_key=secret_key,
@@ -67,6 +95,7 @@ def init_tracing(
             sample_rate=cfg.sample_rate,
             release=release,
             tracing_enabled=True,
+            httpx_client=http_client,
         )
     except Exception:
         logger.exception("Failed to initialise Langfuse client; tracing off.")

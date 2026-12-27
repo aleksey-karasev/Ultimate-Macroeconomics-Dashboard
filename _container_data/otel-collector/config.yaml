@@ -4,7 +4,7 @@
 # It treats every Docker container as an external service: the docker_stats
 # receiver reads the Docker socket and produces per-container CPU/RAM/net/block
 # metrics (keyed by container.name) for ALL running containers — including the
-# ones with no health endpoint (downloader_general, backup). The hostmetrics
+# ones with no health endpoint (downloader_general, backup). The host_metrics
 # receiver adds host-level CPU/mem/disk/fs/net/load. Everything is re-exported in
 # Prometheus format on :8889, which Prometheus scrapes.
 #
@@ -16,14 +16,12 @@ receivers:
   # Per-container resource metrics via the Docker Engine API (the socket is
   # bind-mounted read-only). No cgroup mounts needed — stats come from the API.
   docker_stats:
+    # Let the collector negotiate an API version supported by the Docker daemon.
     endpoint: unix:///var/run/docker.sock
-    # Must be >= the collector floor (1.25) AND >= the Docker daemon's minimum
-    # supported API (1.40 on current engines). 1.40 is accepted by any modern daemon.
-    api_version: "1.40"
     collection_interval: 15s
     timeout: 20s
-    container_labels_to_metric_labels:
-      com.docker.compose.service: compose_service
+    container_labels_to_resource_attributes:
+      - strict: com.docker.compose.service
     metrics:
       container.cpu.utilization:
         enabled: true
@@ -40,7 +38,7 @@ receivers:
 
   # Host-level metrics. root_path points at the read-only host bind-mount so the
   # scrapers read the host's /proc and /sys (not the container's).
-  hostmetrics:
+  host_metrics:
     collection_interval: 15s
     root_path: /hostfs
     scrapers:
@@ -67,7 +65,11 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 processors:
-  batch:
+  # Keep the existing Prometheus label when importing Docker resource attributes.
+  transform:
+    metric_statements:
+      - set(resource.attributes["compose_service"], resource.attributes["container.label.com.docker.compose.service"])
+      - delete_key(resource.attributes, "container.label.com.docker.compose.service")
 
 extensions:
   # Liveness endpoint (the collector image is distroless, so there is no Docker
@@ -76,17 +78,12 @@ extensions:
     endpoint: 0.0.0.0:13133
 
 exporters:
-  # Expose all collected metrics for Prometheus to scrape. Turning on
-  # resource_to_telemetry_conversion promotes resource attributes
-  # (container.name, container.image.name, host.name, …) to metric labels, so
-  # Prometheus sees a `container_name` label to break panels out per container.
   prometheus:
     endpoint: 0.0.0.0:8889
-    resource_to_telemetry_conversion:
-      enabled: true
-    # Keep clean metric names (no _ratio/_bytes/_total unit/type suffixes) so
-    # they read as e.g. container_cpu_utilization / container_memory_usage_total.
-    add_metric_suffixes: false
+    # Preserve the dashboards' container_name label and names like container_cpu_utilization.
+    resource_constant_labels:
+      included: ["*"]
+    translation_strategy: UnderscoreEscapingWithoutSuffixes
     send_timestamps: true
     metric_expiration: 5m
 
@@ -94,8 +91,8 @@ service:
   extensions: [health_check]
   pipelines:
     metrics:
-      receivers: [docker_stats, hostmetrics, otlp]
-      processors: [batch]
+      receivers: [docker_stats, host_metrics, otlp]
+      processors: [transform]
       exporters: [prometheus]
   telemetry:
     metrics:

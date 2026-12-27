@@ -12,7 +12,8 @@ returned in the SSE ``final`` event so the dashboard can show it.
 """
 
 import asyncio
-from contextlib import nullcontext
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager, nullcontext
 from functools import lru_cache
 import json
 import logging
@@ -37,6 +38,7 @@ from agent.tracing import (
 from agent.usage import UsageTracker
 from fastapi import FastAPI, HTTPException
 from openai import OpenAI, OpenAIError
+from openai.types.chat import ChatCompletion
 from starlette.responses import StreamingResponse
 
 logger = logging.getLogger(__name__)
@@ -128,18 +130,22 @@ def _get_macro_agent() -> MacroAgentGraph:
     )
 
 
+@asynccontextmanager
+async def _lifespan(_: FastAPI) -> AsyncGenerator[None]:
+    """Close the shared HTTP pool and flush pending traces on shutdown."""
+    try:
+        yield
+    finally:
+        await aclose_runtime_clients()
+        flush_tracing()
+
+
 app = FastAPI(
     title="AI-Agent API",
     description="API for interacting with the AI-Agent.",
     version="0.1.0",
+    lifespan=_lifespan,
 )
-
-
-@app.on_event("shutdown")
-async def _close_runtime_clients() -> None:
-    """Close the shared httpx pool + flush pending traces on shutdown."""
-    await aclose_runtime_clients()
-    flush_tracing()
 
 
 @app.get("/")
@@ -305,10 +311,10 @@ async def interpret_plot(request: PlotInterpretationRequest):
         if request.chart_context.strip():
             user_text += f" Context: {request.chart_context.strip()}"
 
-        with _start_vision_generation(request.mode, request.chart_context) as generation:
-            completion = await asyncio.to_thread(
-                client.chat.completions.create,
+        def create_completion() -> ChatCompletion:
+            return client.chat.completions.create(
                 model=AGENT_MODEL,
+                stream=False,
                 temperature=temperature,
                 max_tokens=200 if request.mode == "no_hallucinations" else 260,
                 messages=[
@@ -328,6 +334,8 @@ async def interpret_plot(request: PlotInterpretationRequest):
                 ],
             )
 
+        with _start_vision_generation(request.mode, request.chart_context) as generation:
+            completion = await asyncio.to_thread(create_completion)
             description = ""
             if completion.choices and completion.choices[0].message is not None:
                 description = str(completion.choices[0].message.content or "").strip()

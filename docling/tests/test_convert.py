@@ -1,18 +1,44 @@
-"""Endpoint tests for the docling service.
-
-Importing ``main`` imports the real docling API surface (via ``converter``), so
-these tests double as a guard that the pinned docling version's imports resolve
-and ``build_converter`` runs offline. The actual conversion is stubbed with a
-fake converter on ``app.state`` — no cloud VLM, no network, no GPU.
-"""
+"""Offline tests for the PDF engine settings, native DOCX conversion and API errors."""
 
 from __future__ import annotations
 
 import io
 from typing import Any
 
+from converter import build_converter
+from docling.datamodel.base_models import InputFormat
+from docling.datamodel.pipeline_options import VlmConvertOptions, VlmPipelineOptions
+from docling.datamodel.vlm_engine_options import ApiVlmEngineOptions, VlmEngineType
+from docx import Document
 from fastapi.testclient import TestClient
 import main
+
+
+def test_remote_pdf_engine_settings() -> None:
+    url = "https://vision.example/v1/chat/completions"
+    converter = build_converter(url, "test-model", timeout=42, api_key="test-key")
+    options = converter.format_to_options[InputFormat.PDF].pipeline_options
+    assert isinstance(options, VlmPipelineOptions)
+    assert options.enable_remote_services
+    assert isinstance(options.vlm_options, VlmConvertOptions)
+    engine = options.vlm_options.engine_options
+    assert isinstance(engine, ApiVlmEngineOptions)
+    assert engine.engine_type == VlmEngineType.API
+    assert str(engine.url) == url
+    assert engine.params["model"] == "test-model"
+    assert engine.headers == {"Authorization": "Bearer test-key"}
+    assert engine.timeout == 42
+
+
+def test_native_docx_conversion() -> None:
+    document = Document()
+    document.add_paragraph("Annual output rose.")
+    upload = io.BytesIO()
+    document.save(upload)
+    with TestClient(main.app) as client:
+        response = client.post("/convert", files={"file": ("report.docx", upload.getvalue())})
+    assert response.status_code == 200
+    assert "Annual output rose." in response.json()["markdown"]
 
 
 class _FakeDocument:

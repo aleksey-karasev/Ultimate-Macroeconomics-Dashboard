@@ -88,6 +88,12 @@ class BinanceDownloader(BaseBinanceDownloader):
     def _table_def(self, table_name: str) -> Dict[str, Any]:
         return get_table_definition(self.database_schema, self.SCHEMA_GROUP, table_name)
 
+    def _require_sql_uri(self) -> str:
+        """Return the initialised Postgres URI or raise if not yet connected."""
+        if self.sql_uri is None:
+            raise RuntimeError("sql_uri not initialised; call _initialize_connections() first")
+        return self.sql_uri
+
     def _initialize_connections(self, host: str, port: int, db: str) -> bool:
         secrets = load_settings(self.env_path)
         sql_uri = _get_sql_config(
@@ -185,7 +191,7 @@ class BinanceDownloader(BaseBinanceDownloader):
         df = pl.DataFrame(rows)
         write_polars_to_table(
             df,
-            sql_uri=self.sql_uri,
+            sql_uri=self._require_sql_uri(),
             table_name=self.metadata_table_name,
             table_def=self._table_def(self.metadata_table_name),
         )
@@ -212,7 +218,7 @@ class BinanceDownloader(BaseBinanceDownloader):
         await asyncio.to_thread(
             write_polars_to_table,
             df,
-            self.sql_uri,
+            self._require_sql_uri(),
             self.historical_data_table_name,
             self._table_def(self.historical_data_table_name),
         )
@@ -251,7 +257,7 @@ class BinanceDownloader(BaseBinanceDownloader):
                     logger.exception("Binance history download failed for a symbol")
 
     def run(self) -> None:
-        bootstrap_schema_group(self.sql_uri, self.database_schema, self.SCHEMA_GROUP)
+        bootstrap_schema_group(self._require_sql_uri(), self.database_schema, self.SCHEMA_GROUP)
         asyncio.run(self._run_async())
 
     async def _update_symbol(
@@ -282,7 +288,7 @@ class BinanceDownloader(BaseBinanceDownloader):
         await asyncio.to_thread(
             write_polars_to_table,
             df,
-            self.sql_uri,
+            self._require_sql_uri(),
             self.historical_data_table_name,
             self._table_def(self.historical_data_table_name),
         )
@@ -326,7 +332,10 @@ class BinanceDownloader(BaseBinanceDownloader):
             logger.warning("Binance update skipped: SQL connection not initialised")
             return
         maxima = group_max(
-            self.sql_uri, self.historical_data_table_name, ["symbol", "base_asset"], "date"
+            self._require_sql_uri(),
+            self.historical_data_table_name,
+            ["symbol", "base_asset"],
+            "date",
         )
         if not maxima:
             logger.info("Binance: no existing price history; running full ingest")

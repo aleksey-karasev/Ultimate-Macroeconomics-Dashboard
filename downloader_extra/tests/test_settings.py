@@ -16,7 +16,7 @@ def test_settings_parse(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear(monkeypatch)
     monkeypatch.setenv("POSTGRES_USER", "main")
     monkeypatch.setenv("POSTGRES_PASSWORD", "pw")
-    settings = Settings(_env_file=None)  # ty: ignore[missing-argument]
+    settings = Settings(_env_file=None)
     assert settings.postgres_user == "main"
     assert settings.postgres_password == "pw"
     assert settings.postgres_db is None
@@ -25,4 +25,4 @@ def test_settings_parse(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_missing_required_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear(monkeypatch)
     with pytest.raises(ValidationError):
-        Settings(_env_file=None)  # ty: ignore[missing-argument]
+        Settings(_env_file=None)

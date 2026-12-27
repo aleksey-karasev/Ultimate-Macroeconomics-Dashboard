@@ -4,13 +4,15 @@ version = "0.1.0"
 description = "FastAPI service converting document uploads to Markdown via docling (PDF over a cloud OpenAI-compatible VLM)."
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "docling==2.110.0",
-    "fastapi==0.135.2",
-    "uvicorn==0.42.0",
-    "python-multipart==0.0.20",
-    "pydantic==2.12.5",
-    "pydantic-settings==2.14.2",
-    "pyyaml==6.0.3",
+    "docling==2.159.2",
+    "torch==2.16.0",
+    "torchvision==0.29.2",
+    "fastapi==0.168.5",
+    "uvicorn==0.58.0",
+    "python-multipart==0.0.37",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "pyyaml==6.0.5",
 ]
 
 [build-system]
@@ -20,13 +22,24 @@ build-backend = "hatchling.build"
 [tool.uv]
 package = false
 
+# Only Triton uses CUDA. Docling sends PDF inference to the remote VLM.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
+
 [dependency-groups]
 dev = [
-    "ruff>=0.15.14",
-    "ty>=0.0.39",
-    "pytest>=8.0",
-    "pytest-cov>=5.0",
-    "httpx>=0.28.0",   # required by fastapi.testclient
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "httpx2>=2.18.2",     # required by fastapi.testclient
+    "python-docx>=1.2.0",
 ]
 
 [tool.pytest.ini_options]

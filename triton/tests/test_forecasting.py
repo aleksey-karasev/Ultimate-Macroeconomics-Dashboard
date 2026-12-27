@@ -39,21 +39,24 @@ def test_moving_average_is_flat_and_shaped() -> None:
 
 
 def test_arima_shape() -> None:
-    pytest.importorskip("statsmodels")
     result = forecasting.run("arima", _payload({"p": 1, "d": 1, "q": 1}))
     _assert_shape(result, 6)
 
 
 def test_sarima_shape() -> None:
-    pytest.importorskip("statsmodels")
     result = forecasting.run("sarima", _payload({"p": 1, "d": 0, "q": 1, "P": 1, "s": 12}))
     _assert_shape(result, 6)
 
 
 def test_auto_arima_shape() -> None:
-    pytest.importorskip("pmdarima")
     result = forecasting.run("auto_arima", _payload())
     _assert_shape(result, 6)
+
+
+def test_prophet_monthly_forecast() -> None:
+    result = forecasting.run("prophet", _payload(n_predict=3))
+    _assert_shape(result, 3)
+    assert result["ds"][-1] == "2022-03-01 00:00:00"
 
 
 def test_unknown_model_raises_input_error() -> None:

@@ -7,6 +7,7 @@ animated bubble chart (GDP per capita × life expectancy × population by region
 """
 
 import math
+from typing import TypedDict
 
 from core.assets import get_markup_template, render_markup_template
 from core.page_helpers import fetch_indicator_slice
@@ -45,11 +46,18 @@ def _format_large_usd(value: float) -> str:
     return f"${value:,.0f}"
 
 
+class _IndicatorSummary(TypedDict):
+    target_year: int
+    previous_year: int | None
+    target_value: float
+    pct_change: float | None
+
+
 def _compute_summary(
     indicator_df: pl.DataFrame,
     aggregation: str,
     target_year: int | None = None,
-) -> dict[str, float | int | None] | None:
+) -> _IndicatorSummary | None:
     """Aggregate an indicator for one target year and compute YoY change.
 
     Args:
@@ -72,7 +80,9 @@ def _compute_summary(
         return None
 
     resolved_target_year = (
-        int(target_year) if target_year in available_years else int(available_years[-1])
+        target_year
+        if target_year is not None and target_year in available_years
+        else int(available_years[-1])
     )
     previous_candidates = [
         int(year) for year in available_years if int(year) < resolved_target_year

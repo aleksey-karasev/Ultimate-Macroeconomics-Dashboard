@@ -220,11 +220,13 @@ class GuardrailAgent:
         # Ambiguous — fall back to the LLM screen.
         try:
             structured_llm = self.llm.with_structured_output(GuardrailDecision)
-            decision: GuardrailDecision = await structured_llm.ainvoke(
-                [
-                    SystemMessage(content=self.SYSTEM_PROMPT),
-                    HumanMessage(content=last_user_msg),
-                ]
+            decision = GuardrailDecision.model_validate(
+                await structured_llm.ainvoke(
+                    [
+                        SystemMessage(content=self.SYSTEM_PROMPT),
+                        HumanMessage(content=last_user_msg),
+                    ]
+                )
             )
             if decision.is_inappropriate:
                 logger.info("guardrail: LLM blocked — %s", decision.reason)
@@ -349,7 +351,7 @@ class MacroSupervisorAgent:
                 messages.append(msg)
 
             structured_llm = self.llm.with_structured_output(SupervisorDecision)
-            decision: SupervisorDecision = await structured_llm.ainvoke(messages)
+            decision = SupervisorDecision.model_validate(await structured_llm.ainvoke(messages))
 
             last_worker = state.get("last_worker")
             current_retries = state.get("retry_count", 0)
@@ -482,7 +484,9 @@ class SQLAgent:
                     task=task,
                     history_block=self._build_history_block(previous_steps),
                 )
-                gen: SQLGeneration = await structured_llm.ainvoke([SystemMessage(content=prompt)])
+                gen = SQLGeneration.model_validate(
+                    await structured_llm.ainvoke([SystemMessage(content=prompt)])
+                )
 
                 result = await run_sql_query(gen.sql_query)
 
@@ -718,8 +722,8 @@ YOUR TASK:
                     sample=sample,
                     attempts=attempts,
                 )
-                gen: PlotlyCodeGeneration = await structured_llm.ainvoke(
-                    [SystemMessage(content=prompt)]
+                gen = PlotlyCodeGeneration.model_validate(
+                    await structured_llm.ainvoke([SystemMessage(content=prompt)])
                 )
                 last_code = gen.plotly_code
 
@@ -894,8 +898,8 @@ YOUR TASK:
                     rows_count=len(rows),
                     attempts=attempts,
                 )
-                gen: PolarsCodeGeneration = await structured_llm.ainvoke(
-                    [SystemMessage(content=prompt)]
+                gen = PolarsCodeGeneration.model_validate(
+                    await structured_llm.ainvoke([SystemMessage(content=prompt)])
                 )
                 last_code = gen.polars_code
 
@@ -996,8 +1000,8 @@ RUNTIME STATE (changes per call):
 {task}"""
 
             structured_llm = self.llm.with_structured_output(RAGSearchPlan)
-            plan: RAGSearchPlan = await structured_llm.ainvoke(
-                [SystemMessage(content=system_prompt)]
+            plan = RAGSearchPlan.model_validate(
+                await structured_llm.ainvoke([SystemMessage(content=system_prompt)])
             )
 
             logger.info("rag_agent: searching for '%s'", plan.search_query[:80])
@@ -1073,8 +1077,8 @@ RUNTIME STATE (changes per call):
 {task}"""
 
             structured_llm = self.llm.with_structured_output(WebSearchPlan)
-            plan: WebSearchPlan = await structured_llm.ainvoke(
-                [SystemMessage(content=system_prompt)]
+            plan = WebSearchPlan.model_validate(
+                await structured_llm.ainvoke([SystemMessage(content=system_prompt)])
             )
 
             result = await web_search(plan.search_queries)
@@ -1203,11 +1207,13 @@ class DownloaderAgent:
         logger.info("downloader_agent: extracting download plan from task")
         try:
             structured_llm = self.llm.with_structured_output(DownloadPlan)
-            plan: DownloadPlan = await structured_llm.ainvoke(
-                [
-                    SystemMessage(content=self.EXTRACT_SYSTEM_PROMPT),
-                    HumanMessage(content=f"SUPERVISOR TASK:\n{task}"),
-                ]
+            plan = DownloadPlan.model_validate(
+                await structured_llm.ainvoke(
+                    [
+                        SystemMessage(content=self.EXTRACT_SYSTEM_PROMPT),
+                        HumanMessage(content=f"SUPERVISOR TASK:\n{task}"),
+                    ]
+                )
             )
 
             identifier, payload = self._build_payload(plan)
@@ -1281,11 +1287,13 @@ class ChatAgent:
             user_prompt = f"{chat_history_block}USER TASK (from the supervisor):\n{task}"
 
             structured_llm = self.llm.with_structured_output(ChatSynthesis)
-            synthesis: ChatSynthesis = await structured_llm.ainvoke(
-                [
-                    SystemMessage(content=self.PREAMBLE),
-                    HumanMessage(content=user_prompt),
-                ]
+            synthesis = ChatSynthesis.model_validate(
+                await structured_llm.ainvoke(
+                    [
+                        SystemMessage(content=self.PREAMBLE),
+                        HumanMessage(content=user_prompt),
+                    ]
+                )
             )
 
             return {
@@ -1365,7 +1373,8 @@ class MacroAgentGraph:
 
     def _build_graph(self):
         """Wire every worker into a ``StateGraph`` with conditional edges."""
-        builder = StateGraph(AgentState)
+        # ty cannot see TypedDict's __required_keys__ and __optional_keys__ on AgentState.
+        builder = StateGraph(AgentState)  # ty: ignore[invalid-argument-type]
 
         builder.add_node("guardrail", self.guardrail.ainvoke)
         builder.add_node("supervisor", self.supervisor.ainvoke)

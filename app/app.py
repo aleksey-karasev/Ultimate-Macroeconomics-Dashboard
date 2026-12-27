@@ -101,12 +101,19 @@ def setup_routing():
     return pg
 
 
-def _show_data_disclaimer():
+def _show_data_disclaimer() -> None:
     """Show the data-disclaimer dialog once per session and remember acceptance."""
     if st.session_state.get("disclaimer_accepted"):
         return
 
-    @st.dialog("Data Disclaimer", width="large")
+    # Dismissing the dialog lets this page load without recording acceptance.
+    if st.session_state.pop("disclaimer_dismissed", False):
+        return
+
+    def _dismiss() -> None:
+        st.session_state.disclaimer_dismissed = True
+
+    @st.dialog("Data Disclaimer", width="large", on_dismiss=_dismiss)
     def _disclaimer_dialog():
         """Render the disclaimer dialog body; flip the session flag on accept."""
         st.warning(
@@ -121,10 +128,11 @@ def _show_data_disclaimer():
             st.rerun()
 
     _disclaimer_dialog()
+    # A full rerun while a Plotly map is loading can destroy its axes mid-draw.
+    st.stop()
 
 
 init_global_state()
-_show_data_disclaimer()
-
 pg = setup_routing()
+_show_data_disclaimer()
 pg.run()

@@ -6,12 +6,12 @@ extra-paths = ["triton/common"]
 # backend module are intentionally absent from the lean local test environment.
 [[overrides]]
 include = ["triton/common/**"]
-rules.unresolved-import = "ignore"
+rules.import-not-found = "ignore"
 
 [rules]
-unresolved-import = "warn"
+import-not-found = "warn"
 no-matching-overload = "ignore"
 unknown-argument = "ignore"
-unresolved-attribute = "warn"
+missing-attribute = "warn"
 invalid-argument-type = "warn"
 invalid-assignment = "warn"

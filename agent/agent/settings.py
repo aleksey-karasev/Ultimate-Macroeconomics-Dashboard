@@ -39,4 +39,4 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Return the process-wide :class:`Settings`, validated on first call."""
     # Fields are populated from the environment, not constructor args.
-    return Settings()  # ty: ignore[missing-argument]
+    return Settings()

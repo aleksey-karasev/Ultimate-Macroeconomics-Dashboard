@@ -59,7 +59,7 @@ def _render_snapshot(cross: pl.DataFrame, units: str) -> None:
     """Show median / highest / lowest metric tiles for the selected year."""
     if cross.is_empty():
         return
-    median = float(cross["value"].cast(pl.Float64).median() or 0.0)
+    median = cross.select(pl.col("value").cast(pl.Float64).median()).item() or 0.0
     hi = cross.sort("value", descending=True).row(0, named=True)
     lo = cross.sort("value", descending=False).row(0, named=True)
 

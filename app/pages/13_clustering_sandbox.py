@@ -157,26 +157,18 @@ def _normalize_features(
 
     normalized = df
     for col_name in feature_columns:
-        series = normalized[col_name]
+        column = pl.col(col_name)
         if mode == "zscore":
-            mean_val = float(series.mean()) if series.len() > 0 else 0.0
-            std_val = float(series.std()) if series.len() > 1 else 0.0
-            if std_val == 0.0:
-                normalized = normalized.with_columns(pl.lit(0.0).alias(col_name))
-            else:
-                normalized = normalized.with_columns(
-                    ((pl.col(col_name) - mean_val) / std_val).alias(col_name)
-                )
+            center = column.mean()
+            scale = column.std()
         elif mode == "minmax":
-            min_val = float(series.min()) if series.len() > 0 else 0.0
-            max_val = float(series.max()) if series.len() > 0 else 0.0
-            width = max_val - min_val
-            if width == 0.0:
-                normalized = normalized.with_columns(pl.lit(0.0).alias(col_name))
-            else:
-                normalized = normalized.with_columns(
-                    ((pl.col(col_name) - min_val) / width).alias(col_name)
-                )
+            center = column.min()
+            scale = column.max() - center
+        else:
+            continue
+        normalized = normalized.with_columns(
+            pl.when(scale > 0).then((column - center) / scale).otherwise(0.0).alias(col_name)
+        )
 
     return normalized
 
@@ -192,11 +184,9 @@ def _apply_missing_strategy(
 
     filled = df
     for col_name in feature_columns:
-        if strategy == "mean":
-            fill_val = float(filled[col_name].mean()) if filled.height else 0.0
-        else:
-            fill_val = float(filled[col_name].median()) if filled.height else 0.0
-        filled = filled.with_columns(pl.col(col_name).fill_null(fill_val).alias(col_name))
+        column = pl.col(col_name)
+        fill_val = column.mean() if strategy == "mean" else column.median()
+        filled = filled.with_columns(column.fill_null(fill_val))
     return filled
 
 
@@ -780,4 +770,5 @@ def render_page() -> None:
     )
 
 
-render_page()
+if __name__ == "__main__":
+    render_page()

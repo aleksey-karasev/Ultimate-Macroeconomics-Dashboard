@@ -125,7 +125,9 @@ def fetch_postgres_data(
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_world_bank_indicator(indicator_code: str, country_code: str = "ALL") -> pl.DataFrame:
+def get_world_bank_indicator(
+    indicator_code: str, country_code: str | Iterable[str] = "ALL"
+) -> pl.DataFrame:
     """Return ``(year, economy, value)`` rows for one WB indicator.
 
     Args:

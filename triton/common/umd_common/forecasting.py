@@ -23,7 +23,6 @@ paths stay usable in tests without a GPU.
 
 import math
 from typing import Any
-import warnings
 
 import numpy as np
 import pandas as pd
@@ -282,15 +281,7 @@ class ChronosRunner:
         name = model_name or "amazon/chronos-t5-small"
         device = "cuda" if torch.cuda.is_available() else "cpu"
         dtype = torch.bfloat16 if device == "cuda" else torch.float32
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "ignore",
-                message=r".*`torch_dtype` is deprecated.*",
-                category=FutureWarning,
-            )
-            self.pipeline = ChronosPipeline.from_pretrained(
-                name, device_map=device, torch_dtype=dtype
-            )
+        self.pipeline = ChronosPipeline.from_pretrained(name, device_map=device, dtype=dtype)
 
     def predict(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Sample Chronos and return the median forecast + alpha CI dict."""

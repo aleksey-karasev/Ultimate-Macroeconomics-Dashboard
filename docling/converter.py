@@ -1,7 +1,7 @@
 """Docling ``DocumentConverter`` construction + format routing.
 
 Isolated from ``main.py`` so the (version-sensitive) docling API surface lives in
-one place. Pinned to ``docling==2.110.0``: PDFs run through the ``VlmPipeline``
+one place. PDFs run through the ``VlmPipeline``
 pointed at a cloud OpenAI-compatible OCR/VLM endpoint (``enable_remote_services=
 True`` — no local model weights, no GPU in this container); Office formats
 (docx/pptx/xlsx) use docling's native backends and need no VLM. If the docling
@@ -17,6 +17,7 @@ from docling.datamodel.pipeline_options import VlmConvertOptions, VlmPipelineOpt
 from docling.datamodel.vlm_engine_options import ApiVlmEngineOptions, VlmEngineType
 from docling.document_converter import DocumentConverter, PdfFormatOption
 from docling.pipeline.vlm_pipeline import VlmPipeline
+from pydantic import AnyUrl
 
 # Extension -> docling InputFormat for the four document types the chat routes
 # here. Images are handled directly by the vision model (not docling); text
@@ -55,8 +56,8 @@ def build_converter(url: str, model: str, timeout: int, api_key: str = "") -> Do
     vlm_options = VlmConvertOptions.from_preset(
         "granite_docling",
         engine_options=ApiVlmEngineOptions(
-            runtime_type=VlmEngineType.API,
-            url=url,
+            engine_type=VlmEngineType.API,
+            url=AnyUrl(url),
             headers=headers,
             params={
                 "model": model,

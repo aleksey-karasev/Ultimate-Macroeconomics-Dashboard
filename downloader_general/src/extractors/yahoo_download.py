@@ -53,7 +53,7 @@ class YahooDownloader(BaseYahooDownloader):
         """
         self.env_path = Path(env_path)
         self.download_config = _download_config(download_config_path)
-        self.sql_uri = None
+        self.sql_uri: str | None = None
 
         self.historical_data_table_name = "yahoo_historical_prices"
         self.metadata_table_name = "yahoo_metadata"
@@ -98,6 +98,12 @@ class YahooDownloader(BaseYahooDownloader):
             assets,
         )
 
+    def _require_sql_uri(self) -> str:
+        """Return the initialised Postgres URI or raise if not yet connected."""
+        if self.sql_uri is None:
+            raise RuntimeError("sql_uri not initialised; call _initialize_connections() first")
+        return self.sql_uri
+
     def _initialize_connections(self, host: str, port: int, db: str) -> bool:
         secrets = load_settings(self.env_path)
         self.sql_uri = _get_sql_config(
@@ -108,12 +114,10 @@ class YahooDownloader(BaseYahooDownloader):
             db=db,
         )
 
-        if _sql_test := _test_sql(self.sql_uri):
-            self.sql_uri = self.sql_uri
-        else:
+        self.successful_connections = _test_sql(self.sql_uri)
+        if not self.successful_connections:
             self.sql_uri = None
             logger.warning("Connection test to SQL database failed")
-        self.successful_connections = _sql_test
         return self.successful_connections
 
     def download_historical_data(self, ticker_id: str, category: str, period: str = "max") -> None:
@@ -159,7 +163,7 @@ class YahooDownloader(BaseYahooDownloader):
 
         write_polars_to_table(
             df,
-            sql_uri=self.sql_uri,
+            sql_uri=self._require_sql_uri(),
             table_name=self.historical_data_table_name,
             table_def=self._table_def(self.historical_data_table_name),
         )
@@ -198,7 +202,7 @@ class YahooDownloader(BaseYahooDownloader):
 
         write_polars_to_table(
             df,
-            sql_uri=self.sql_uri,
+            sql_uri=self._require_sql_uri(),
             table_name=self.metadata_table_name,
             table_def=self._table_def(self.metadata_table_name),
         )
@@ -221,9 +225,7 @@ class YahooDownloader(BaseYahooDownloader):
         logger.info(f"Starting downloads for category: {category}")
 
         normalized_assets = list(self._normalize_assets(category, assets))
-        tasks = [
-            (asset.get("id"), asset.get("name")) for asset in normalized_assets if asset.get("id")
-        ]
+        tasks = [(asset["id"], asset.get("name")) for asset in normalized_assets if asset.get("id")]
         skipped = len(normalized_assets) - len(tasks)
         if skipped:
             logger.warning(f"Skipping {skipped} asset(s) missing 'id' in category '{category}'")
@@ -251,7 +253,7 @@ class YahooDownloader(BaseYahooDownloader):
         logger.info(f"Finished downloads for category: {category}")
 
     def run(self) -> None:
-        bootstrap_schema_group(self.sql_uri, self.database_schema, self.SCHEMA_GROUP)
+        bootstrap_schema_group(self._require_sql_uri(), self.database_schema, self.SCHEMA_GROUP)
         for category, assets in self.download_config.items():
             self.download_category(category, assets)
 
@@ -290,7 +292,7 @@ class YahooDownloader(BaseYahooDownloader):
             return
         write_polars_to_table(
             df,
-            sql_uri=self.sql_uri,
+            sql_uri=self._require_sql_uri(),
             table_name=self.historical_data_table_name,
             table_def=self._table_def(self.historical_data_table_name),
         )
@@ -307,7 +309,7 @@ class YahooDownloader(BaseYahooDownloader):
             logger.warning("Yahoo update skipped: SQL connection not initialised")
             return
         maxima = group_max(
-            self.sql_uri, self.historical_data_table_name, ["ticker", "category"], "date"
+            self._require_sql_uri(), self.historical_data_table_name, ["ticker", "category"], "date"
         )
         if not maxima:
             logger.info("Yahoo: no existing price history; running full ingest")

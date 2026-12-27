@@ -262,6 +262,8 @@ def _umap(
         n_neighbors=n_neighbors,
         min_dist=min_dist,
         random_state=random_state,
+        n_jobs=1,
+        compatibility_layout=True,  # Preserve the seeded 0.5 layout on umap-learn 0.6.
     )
     return reducer.fit_transform(matrix)
 

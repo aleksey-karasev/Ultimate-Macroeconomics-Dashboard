@@ -42,11 +42,13 @@ def test_chat_request_accepts_images() -> None:
 
 def test_supervisor_decision_rejects_unknown_worker() -> None:
     with pytest.raises(ValidationError):
-        SupervisorDecision(
-            thought_process="...",
-            updated_plan="1. step",
-            next_worker="evil_worker",  # not in WORKER_LITERAL
-            isolated_worker_task="...",
+        SupervisorDecision.model_validate(
+            {
+                "thought_process": "...",
+                "updated_plan": "1. step",
+                "next_worker": "evil_worker",
+                "isolated_worker_task": "...",
+            }
         )
 
 

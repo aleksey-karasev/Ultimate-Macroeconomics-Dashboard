@@ -11,8 +11,8 @@ WORKDIR /app
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.33 /uv /uvx /usr/local/bin/
 
-# build-essential for any C-extension wheels; docling's Office backends need no
-# system libs, and PDF VLM inference is remote (Triton) so no local model deps.
+# Build tools for C extensions. Office conversion runs on CPU and PDF OCR
+# uses the configured remote OpenAI-compatible endpoint.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*

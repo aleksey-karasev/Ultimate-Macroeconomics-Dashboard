@@ -10,6 +10,7 @@ aborting the whole run, matching the service's existing behaviour.
 """
 
 import os
+from pathlib import Path
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -50,4 +51,4 @@ def load_settings(env_file: str | os.PathLike[str]) -> Settings:
     file, mirroring the previous ``load_dotenv`` + ``os.getenv`` flow. A missing
     file is ignored.
     """
-    return Settings(_env_file=env_file)
+    return Settings(_env_file=Path(env_file))

@@ -8,6 +8,7 @@ check of the algorithm selection, projection branching, and input validation.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import pytest
@@ -46,6 +47,26 @@ def test_hierarchical_sklearn_path() -> None:
     result = clustering.run(request)
     assert result["method_used"] == "hierarchical"
     assert result["visualization_mode"] == "feature_space"
+
+
+def test_cpu_umap_projects_three_dimensions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(clustering, "_has_cuml", lambda: False)
+    result = clustering.run(
+        {
+            "method": "kmeans",
+            "dataframe": _rows(n=20, features=4),
+            "k": 2,
+            "reduction_method": "umap",
+            "umap_n_neighbors": 5,
+            "output_dim": 3,
+            "random_state": 42,
+        }
+    )
+    assert result["visualization_mode"] == "umap"
+    assert result["visualization_columns"] == ["__viz_x", "__viz_y", "__viz_z"]
+    assert len(result["dataframe"]) == 20
+    for row in result["dataframe"]:
+        assert all(math.isfinite(row[col]) for col in result["visualization_columns"])
 
 
 def test_passthrough_when_features_fit_output_dim() -> None:

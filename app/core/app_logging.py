@@ -50,7 +50,7 @@ def get_app_logger() -> logging.Logger:
     logger.addHandler(file_handler)
     logger.addHandler(console_handler)
     logger.propagate = False
-    logger._ultimate_logger_configured = True
+    setattr(logger, "_ultimate_logger_configured", True)
     return logger
 
 

@@ -9,6 +9,8 @@ import { dismissDisclaimer, expectNoException, openApp, sidebarNav } from "./hel
  */
 test.describe("app shell", () => {
   test("boots and shows the disclaimer, then the dashboard", async ({ page }) => {
+    const errors: Error[] = [];
+    page.on("pageerror", (error) => errors.push(error));
     await page.goto("/", { waitUntil: "domcontentloaded" });
 
     // The Streamlit root mounts.
@@ -17,11 +19,24 @@ test.describe("app shell", () => {
     // First visit is gated by the modal data disclaimer.
     const accept = page.getByRole("button", { name: "I understand" });
     await expect(accept).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("stPlotlyChart")).toHaveCount(0);
     await accept.click();
     await expect(accept).toBeHidden({ timeout: 20_000 });
 
     // A landing dashboard page renders without a Python traceback.
     await expect(sidebarNav(page)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId("stPlotlyChart").first()).toBeVisible({ timeout: 60_000 });
+    await expectNoException(page);
+    expect(errors).toEqual([]);
+  });
+
+  test("dismissing the disclaimer also loads the dashboard", async ({ page }) => {
+    await page.goto("/");
+    const accept = page.getByRole("button", { name: "I understand" });
+    await expect(accept).toBeVisible({ timeout: 20_000 });
+    await page.keyboard.press("Escape");
+    await expect(accept).toBeHidden();
+    await expect(page.getByTestId("stPlotlyChart").first()).toBeVisible({ timeout: 60_000 });
     await expectNoException(page);
   });
 

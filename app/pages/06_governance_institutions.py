@@ -115,10 +115,12 @@ def _render_wgi_radar_overview() -> None:
             for index, row in enumerate(countries_df.to_dicts()):
                 iso = str(row.get("economy", "")).strip().upper()
                 display_name = name_by_iso.get(iso, iso)
-                values = [row.get(label) for label in dimension_cols]
-                if any(v is None for v in values):
+                values = [
+                    float(row[label]) for label in dimension_cols if row.get(label) is not None
+                ]
+                if len(values) != len(dimension_cols):
                     continue
-                values_loop = [float(v) for v in values] + [float(values[0])]
+                values_loop = values + [values[0]]
                 color = palette[index % len(palette)] if palette else None
                 fig.add_trace(
                     go.Scatterpolar(

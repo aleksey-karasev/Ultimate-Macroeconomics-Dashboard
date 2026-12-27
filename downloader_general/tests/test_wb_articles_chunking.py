@@ -13,20 +13,21 @@ from src.extractors.world_bank_articles_download import (
     build_doc_entry,
     dedup_with_text,
 )
+from tiktoken import Encoding
 
 
-class FakeEncoding:
-    """Char-as-token codec (exact inverse) so chunk boundaries are deterministic."""
-
-    def encode(self, text: str) -> list[int]:
-        return [ord(c) for c in text]
-
-    def decode(self, tokens: list[int]) -> str:
-        return "".join(chr(t) for t in tokens)
+def _byte_encoding() -> Encoding:
+    """One token per ASCII character, using a local vocabulary and no downloads."""
+    return Encoding(
+        name="test-bytes",
+        pat_str=r"(?s:.)",
+        mergeable_ranks={bytes([i]): i for i in range(256)},
+        special_tokens={},
+    )
 
 
 def test_chunk_text_splits_with_overlap() -> None:
-    enc = FakeEncoding()
+    enc = _byte_encoding()
     text = "abcdefghijklmnopqrstuvwxy"  # 25 "tokens"
     chunks = chunk_text(text, enc, chunk_size=10, overlap=3)
 
@@ -40,14 +41,14 @@ def test_chunk_text_splits_with_overlap() -> None:
 
 
 def test_chunk_text_edge_cases() -> None:
-    enc = FakeEncoding()
+    enc = _byte_encoding()
     assert chunk_text("", enc, chunk_size=10, overlap=3) == []
     # Text within one window is returned whole.
     assert chunk_text("short", enc, chunk_size=10, overlap=3) == ["short"]
 
 
 def test_chunk_entries_expands_and_labels_parts() -> None:
-    enc = FakeEncoding()
+    enc = _byte_encoding()
     entries = [
         {
             "topic": "trade",
@@ -70,7 +71,7 @@ def test_chunk_entries_expands_and_labels_parts() -> None:
 
 
 def test_chunk_entries_single_chunk_keeps_title() -> None:
-    enc = FakeEncoding()
+    enc = _byte_encoding()
     entries = [{"article": {"title": "Short", "text": "hello"}}]
     chunked = chunk_entries(entries, enc, chunk_size=10, overlap=3)
 

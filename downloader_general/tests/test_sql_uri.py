@@ -1,7 +1,14 @@
 """Tests for safe Postgres URI construction."""
 
+from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from src.utils.downloads import _get_sql_config
+
+
+def test_sql_uri_loads_installed_driver() -> None:
+    engine = create_engine(_get_sql_config("user", "password", "db", 5432, "macro"))
+    assert engine.driver == "psycopg2"
+    engine.dispose()
 
 
 def test_sql_uri_percent_encodes_credentials() -> None:

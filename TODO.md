@@ -6,6 +6,8 @@
 
 ## Short-term
 
+* Verify the updated Triton image on an NVIDIA host. Check readiness and run Chronos, XGBoost and cuML clustering through the HTTP adapters. Confirm CUDA execution in the server logs.
+
 ## Medium-term
 
 * **Agent eval harness** — Extend the SQL routing and news search worker tests to run prompts through the full LangGraph in `agent/agent/graph.py`. Assert the worker sequence, `last_worker_status` and key answer content for each prompt, including recovery after an on-demand download or a search failure.

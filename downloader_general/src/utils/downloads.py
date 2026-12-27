@@ -199,7 +199,7 @@ def _flatten_record(record: dict) -> dict:
     return flattened
 
 
-def _polars_from_world_bank_records(records: Optional[object]) -> pl.DataFrame:
+def _polars_from_world_bank_records(records: pl.DataFrame | Iterable[Any] | None) -> pl.DataFrame:
     """Convert a World Bank record iterable (or pre-built frame) into Polars.
 
     Tolerates already-built DataFrames, ``None`` (empty frame), and arbitrary
@@ -218,9 +218,8 @@ def _polars_from_world_bank_records(records: Optional[object]) -> pl.DataFrame:
     if records is None:
         return pl.DataFrame()
 
-    iterable_records: Iterable[Any] = records  # type: ignore[assignment]
     rows = []
-    for record in iterable_records:
+    for record in records:
         if isinstance(record, dict):
             rows.append(_flatten_record(record))
         else:
@@ -287,7 +286,7 @@ async def _download_source_indicators(
     return True
 
 
-def _download_config(path: str | Path) -> dict:
+def _download_config(path: str | Path | None) -> dict:
     """Read and parse a JSON download-config file.
 
     Args:
@@ -296,11 +295,13 @@ def _download_config(path: str | Path) -> dict:
     Returns:
         Parsed JSON as a Python dict.
     """
+    if path is None:
+        raise ValueError("A download configuration path is required")
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def _get_sql_config(username: str, password: str, host: str, port: int, db: str) -> str:
-    """Assemble a ``postgresql://...`` URI from individual parts.
+    """Build a SQLAlchemy URL for the service's psycopg2 driver.
 
     Args:
         username: Postgres username.
@@ -310,10 +311,10 @@ def _get_sql_config(username: str, password: str, host: str, port: int, db: str)
         db: Database name; pass an empty string for the cluster-level URI.
 
     Returns:
-        Connection URI string suitable for SQLAlchemy / psycopg.
+        Connection URI string suitable for SQLAlchemy.
     """
     return URL.create(
-        "postgresql",
+        "postgresql+psycopg2",
         username=username,
         password=password,
         host=host,

@@ -13,7 +13,7 @@ def _settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("POSTGRES_PASSWORD", "pw")
     monkeypatch.setenv("POSTGRES_DB", "macro")
     monkeypatch.setenv("QDRANT__SERVICE__API_KEY", "k")
-    return Settings()  # ty: ignore[missing-argument]  # populated from env
+    return Settings()  # populated from env
 
 
 def _config(tmp_path: Path, **backup_overrides: object) -> BackupServiceConfig:

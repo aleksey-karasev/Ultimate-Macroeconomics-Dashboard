@@ -26,7 +26,7 @@ def test_settings_parse(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("POSTGRES_LLM_USER", "llm")
     monkeypatch.setenv("POSTGRES_LLM_PASSWORD", "pw")
     monkeypatch.setenv("QDRANT__SERVICE__API_KEY", "qk")
-    settings = Settings(_env_file=None)  # ty: ignore[missing-argument]
+    settings = Settings(_env_file=None)
     assert settings.openai_api_key == "sk-test"
     assert settings.postgres_llm_user == "llm"
     assert settings.postgres_llm_password == "pw"
@@ -37,7 +37,7 @@ def test_settings_parse(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_missing_required_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear(monkeypatch)
     with pytest.raises(ValidationError):
-        Settings(_env_file=None)  # ty: ignore[missing-argument]
+        Settings(_env_file=None)
 
 
 def test_qdrant_alias_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -46,5 +46,5 @@ def test_qdrant_alias_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("POSTGRES_LLM_USER", "llm")
     monkeypatch.setenv("POSTGRES_LLM_PASSWORD", "pw")
     monkeypatch.setenv("QDRANT_API_KEY", "legacy-key")
-    settings = Settings(_env_file=None)  # ty: ignore[missing-argument]
+    settings = Settings(_env_file=None)
     assert settings.qdrant_api_key == "legacy-key"

@@ -189,8 +189,8 @@ def _render_enrollment_ladder_deep_dive() -> None:
     ss = _latest_per_country(sec_, value_col="secondary", year_col="secondary_year")
     tt = _latest_per_country(ter, value_col="tertiary", year_col="tertiary_year")
 
-    panel = pp.join(ss, on="economy", how="outer", coalesce=True).join(
-        tt, on="economy", how="outer", coalesce=True
+    panel = pp.join(ss, on="economy", how="full", coalesce=True).join(
+        tt, on="economy", how="full", coalesce=True
     )
 
     country_map = get_world_bank_country_mapping()

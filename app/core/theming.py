@@ -11,6 +11,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+# Plotly checks sys.modules for pandas.Series. Finish importing pandas before
+# concurrent Streamlit sessions can start validating templates or charts.
+import pandas  # noqa: F401
 import plotly.graph_objects as go
 import plotly.io as pio
 import streamlit as st

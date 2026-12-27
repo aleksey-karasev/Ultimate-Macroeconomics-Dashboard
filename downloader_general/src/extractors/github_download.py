@@ -21,6 +21,7 @@ from zipfile import ZipFile
 
 from git import Repo
 import httpx
+from pydantic import TypeAdapter
 from qdrant_client import QdrantClient, models
 from tiktoken import encoding_for_model
 
@@ -31,7 +32,6 @@ from src.settings import load_settings
 from src.utils.downloads import (
     CloneProgress,
     _call_with_retries,
-    _download_config,
     _remove_readonly,
     log_progress,
 )
@@ -93,7 +93,7 @@ class NewsDownloader(BaseNewsDownloader):
 
         self.parsed_metadata = {}
 
-        self.download_config = _download_config(config_path)
+        self.download_config = TypeAdapter(list[str]).validate_json(Path(config_path).read_bytes())
         self.qdrant_host = qdrant_host
         self.qdrant_port = qdrant_port
         self.download_retry_delay_seconds = 5
@@ -223,7 +223,7 @@ class NewsDownloader(BaseNewsDownloader):
 
         clone_result = _call_with_retries(
             "Cloning from github",
-            lambda: Repo.clone_from(repo_url, str(self.save_path), progress=CloneProgress()),
+            lambda: Repo.clone_from(repo_url, str(self.save_path), progress=CloneProgress().update),
             retry_delay_seconds=30,
             max_retries=3,
         )

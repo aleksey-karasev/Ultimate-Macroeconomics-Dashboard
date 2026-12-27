@@ -9,7 +9,9 @@ transform must instead: rename ``time`` → ``year`` (Int64), attach
 
 import asyncio
 from typing import Any
+from unittest.mock import AsyncMock
 
+import httpx
 import polars as pl
 from src.extractors import world_bank_download
 from src.extractors.world_bank_download import WorldBankDownloader
@@ -48,7 +50,12 @@ def test_update_indicator_appends_only_newer_years(monkeypatch) -> None:
 
     # last_year=2024 → only the two 2025 rows survive the year filter.
     asyncio.run(
-        dl._update_indicator(client=None, indicator_id="NY.GDP.MKTP.CD", db=2, last_year=2024)
+        dl._update_indicator(
+            client=AsyncMock(spec=httpx.AsyncClient),
+            indicator_id="NY.GDP.MKTP.CD",
+            db=2,
+            last_year=2024,
+        )
     )
 
     df = captured["df"]
@@ -77,5 +84,9 @@ def test_update_indicator_no_write_when_nothing_newer(monkeypatch) -> None:
     monkeypatch.setattr(dl, "_table_def", lambda _name: {})
 
     # Latest stored year already 2025 → filter drops everything → no write.
-    asyncio.run(dl._update_indicator(client=None, indicator_id="X", db=2, last_year=2025))
+    asyncio.run(
+        dl._update_indicator(
+            client=AsyncMock(spec=httpx.AsyncClient), indicator_id="X", db=2, last_year=2025
+        )
+    )
     assert wrote["called"] is False

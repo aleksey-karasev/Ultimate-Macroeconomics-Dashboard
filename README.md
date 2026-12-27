@@ -56,17 +56,19 @@ The stack is a set of `Docker` containers following a strict micro-service desig
 
 **Observability & operations**
 
-* Langfuse (`langfuse_web` + `langfuse_worker` + backing ClickHouse / Redis / MinIO) — self-hosted LLM tracing for the AI analyst; UI at `http://localhost:3000`.
+* Langfuse v4 traces the AI analyst and embedding downloads. It uses PostgreSQL, ClickHouse, Redis and SeaweedFS. Open the UI at <http://localhost:3000>.
 * Grafana + Prometheus + OpenTelemetry (`grafana`, `prometheus`, `otel-collector`, `blackbox_exporter`) — external container/service resource + health monitoring; Grafana at `http://localhost:3001`, Prometheus at `http://localhost:9092`.
 * `backup` — optional scheduled cloud backups of Postgres + Qdrant via `rclone` (off by default).
 
 ## Quick start
 
+**Already running Langfuse v3?** Follow [Upgrade Langfuse from v3](#upgrade-langfuse-from-v3) before starting the new containers. The upgrade changes both the database schemas and the object store.
+
 Prerequisites: Docker (with the Compose plugin) and a working **NVIDIA GPU + the NVIDIA Container Toolkit** — the `triton` service reserves the GPU for all model inference.
 
 ```bash
-# 1. Clone repo (pin a released version with --branch, e.g. v0.19)
-git clone --branch v0.19 https://github.com/aleksey-karasev/Ultimate-Macroeconomics-Dashboard
+# 1. Clone the branch with the Langfuse v4 and SeaweedFS configuration
+git clone --branch dev https://github.com/aleksey-karasev/Ultimate-Macroeconomics-Dashboard
 cd Ultimate-Macroeconomics-Dashboard/
 
 # 2. Create the `.env` file (fill in your secrets)
@@ -95,6 +97,7 @@ On first boot, the stack downloads the datasets and inserts them into both datab
 | `OPENAI_API_KEY`           | API key for the LLM provider in `config.yaml`; also used for embeddings and Whisper audio transcription. |
 | `FRED_API_KEY`             | API key for FRED (GeoFRED) US-state indicator ingestion.               |
 | `LANGFUSE_*`               | Langfuse project keys (`PUBLIC`/`SECRET`), first-boot login (`INIT_USER_*`), and self-host infra secrets (`ENCRYPTION_KEY`, `SALT`, `NEXTAUTH_SECRET`, and the backing-store passwords). |
+| `LANGFUSE_S3_SECRET_ACCESS_KEY` | Required SeaweedFS secret for the `langfuse` S3 identity. Generate a fresh value with `openssl rand -hex 32`. |
 | `GRAFANA_ADMIN_PASSWORD`   | Password for the Grafana `admin` login.                                |
 
 > Never commit `.env`
@@ -113,6 +116,62 @@ shared:
 
 The chat's multimodal inputs are configured the same way: voice/audio transcription under `whisper:` (defaults to the same OpenAI-compatible endpoint) and document OCR under `docling.vlm:` (`base_url` + `model` of a cloud OpenAI-compatible vision endpoint) — both authenticate with the shared `OPENAI_API_KEY`. Everything else has working defaults. See [`_container_data/config.yaml`](_container_data/config.yaml) for the full schema.
 
+## Langfuse tracing
+
+The web service provisions the project and login from `.env` on first boot. SeaweedFS creates the private `langfuse` bucket in `langfuse_seaweedfs_data`. Signed media links use <http://localhost:9090> for browsers on the Docker host. The agent uploads chat attachments over the `langfuse_storage` network using `langfuse.media_internal_host` from `config.yaml`. The old console port 9091 is unused.
+
+To check a local installation without calling an LLM, run the following from the repository root. This writes one synthetic observation with a small text attachment in the `smoke-test` environment. It checks token usage through the observations API, downloads the signed attachment and verifies that unsigned access fails.
+
+```bash
+docker compose up -d --wait langfuse_web langfuse_worker
+docker compose run --build --rm --no-deps -T agent python - --in-container < scripts/smoke_langfuse.py
+```
+
+To check the published port from the Docker host as well, run `uv run --frozen --project agent --env-file .env python scripts/smoke_langfuse.py`.
+
+### Upgrade Langfuse from v3
+
+For the v0.19 stack, schedule a maintenance window and keep the same Compose project name throughout. Review the [Langfuse v4 migration guide](https://langfuse.com/self-hosting/upgrade/upgrade-guides/upgrade-v3-to-v4) for any external SDKs or legacy API consumers. The default v4 backfill can require about three times the current ClickHouse storage, plus space for a second copy of the bucket.
+
+1. **While still on v3.225.15**, pause trace producers, let the worker drain and check for unfinished migrations. Resolve any failed jobs or incomplete v3 jobs before proceeding. The five `20260701_v4_step_*` jobs are dormant on v3.
+
+   ```bash
+   docker compose stop agent downloader_general
+   docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d langfuse' <<'SQL'
+   SELECT name, failed_at, failed_reason FROM background_migrations
+   WHERE finished_at IS NULL;
+   SQL
+   ```
+
+2. Stop the old Langfuse services. Back up the `langfuse` PostgreSQL database, ClickHouse, Redis, the MinIO volume and the existing secrets. The dashboard's scheduled backup covers the analytics database and Qdrant only. Keep these backups for rollback and **never run `docker compose down -v` during migration**.
+
+   ```bash
+   docker compose stop langfuse_web langfuse_worker langfuse_minio langfuse_clickhouse
+   ```
+
+3. Switch to the updated files. Keep `LANGFUSE_MINIO_PASSWORD` in `.env` and add a new `LANGFUSE_S3_SECRET_ACCESS_KEY`. Preserve the other keys. Upgrade ClickHouse first, then copy the entire old bucket over S3. The migration override uses the existing MinIO volume and refuses to create a missing source volume.
+
+   ```bash
+   docker compose up -d --wait langfuse_clickhouse
+   docker compose -f docker-compose.yaml -f docker-compose.langfuse-migration.yaml run --rm langfuse_copy
+   ```
+
+4. **Continue only if the copy and byte comparison succeed.** The copy can be rerun before starting v4. Remove the temporary MinIO container, keeping its volume, then start v4 and run the smoke test.
+
+   ```bash
+   docker compose -f docker-compose.yaml -f docker-compose.langfuse-migration.yaml rm -sf langfuse_minio
+   docker compose up -d --wait langfuse_web langfuse_worker
+   docker compose run --build --rm --no-deps -T agent python - --in-container < scripts/smoke_langfuse.py
+   ```
+
+5. Rebuild and restart the producers with Python SDK v5. If you run Prometheus, [update the monitoring services](#monitoring) to pick up the new probe targets.
+
+   ```bash
+   docker compose up -d --build agent downloader_general
+   ```
+
+Older traces appear gradually. Check **Background Migrations** in Langfuse and verify a historical trace and its media before retiring the old credentials. The optional `20260701_v4_step_5_drop_pid_tid_sorting_tables` job stays pending by default. To roll back after v4 starts, restore the pre-upgrade backups and the previous images together.
+
 ## Local MCP servers
 
 `.mcp.json` configures read-only MCP access to Postgres, ClickHouse, Grafana, and Langfuse. Run MCP clients from the repository root so the pinned `uvx` commands can find `scripts/mcp-overrides.txt`. ClickHouse's HTTP API is exposed only on loopback (`127.0.0.1:8123`); the other services use their existing local ports.
@@ -120,12 +179,15 @@ The chat's multimodal inputs are configured the same way: voice/audio transcript
 Generate the Langfuse Basic-auth token from your project keys and export the secrets before starting the MCP client:
 
 ```bash
-export LANGFUSE_MCP_BASIC_AUTH="$(printf '%s' "${LANGFUSE_PUBLIC_KEY}:${LANGFUSE_SECRET_KEY}" | base64 -w0)"
-# Load the other credentials from the root .env as well:
 set -a; source .env; set +a
+export LANGFUSE_MCP_BASIC_AUTH="$(printf '%s' "${LANGFUSE_PUBLIC_KEY}:${LANGFUSE_SECRET_KEY}" | base64 | tr -d '\n')"
 ```
 
 `scripts/check_config.py` validates the MCP configuration and rejects mutable `:latest` images or missing MCP package pins. Live MCP connectivity is intentionally not tested in CI because it depends on the local environment.
+
+## Contributing
+
+See the [contribution guide](CONTRIBUTING.md) to set up a development checkout on `dev`, run checks for a single service and prepare a change for review.
 
 ## Continuous integration
 
@@ -232,11 +294,17 @@ Postgres restore is automated (`pg_restore --clean --if-exists`); a full Qdrant 
 
 Container and service health is monitored **externally** by a fully open-source **Grafana + Prometheus + OpenTelemetry** stack — deliberately separate from the dashboard so it keeps reporting even when the app is down. Every container is treated as an external service: both its resources and its health are tracked from the outside, with no per-service instrumentation. Open **Grafana at `http://localhost:3001`** (log in as `admin` with `GRAFANA_ADMIN_PASSWORD` from your `.env`). It gives you, out of the box:
 
-* **Per-container CPU / RAM / disk / network** for every container in the stack, plus host-level metrics — collected by an **OpenTelemetry Collector** (`docker_stats` + `hostmetrics` receivers reading the Docker socket + host `/proc`/`/sys`), with history, not just a live snapshot.
-* **Per-service health checks** — a **blackbox exporter** runs HTTP probes against each service's health endpoint (`agent`, `forecaster`, `clustering`, `downloader_extra`, `python_sandbox`, `docling`, `app`, `triton`, `vector_db`, `langfuse_web`) and TCP probes for the databases (Postgres + the Langfuse backing stores).
+* **Container and host metrics** — the OpenTelemetry Collector reads the Docker socket with `docker_stats` and the host's `/proc` and `/sys` with `host_metrics`. Prometheus keeps 15 days of history.
+* **Per-service health checks** — a **blackbox exporter** runs HTTP probes against each service's health endpoint (`agent`, `forecaster`, `clustering`, `downloader_extra`, `python_sandbox`, `docling`, `app`, `triton`, `vector_db`, `langfuse_web`, `langfuse_worker`, `langfuse_seaweedfs`) and TCP probes for Postgres, ClickHouse and Redis.
 * Three provisioned dashboards — **Containers**, **Host**, and **Service health** — backed by **Prometheus** (`http://localhost:9092`), which also scrapes Triton's native inference/GPU metrics.
 
-To add or change a health probe, edit the target list in `_container_data/prometheus/prometheus.yml` (the `blackbox-http` / `blackbox-tcp` jobs) and restart the `prometheus` service. The stack runs fully independently of the app services (no `depends_on` either way), so a monitor outage can never affect the stack. Set `GRAFANA_ADMIN_PASSWORD` in `.env` before first boot (see `.env.example`).
+Set `GRAFANA_ADMIN_PASSWORD` in `.env` before first boot. For an existing installation, stop Grafana and [back up its database](https://grafana.com/docs/grafana/latest/upgrade-guide/upgrade-v13.0/#back-up-the-grafana-database) in `grafana_data` before upgrading to Grafana 13. Apply the new images and their matching configuration together. This leaves the app services running.
+
+```bash
+docker compose up -d --wait otel-collector prometheus blackbox_exporter grafana
+```
+
+To change a health probe later, edit the `blackbox-http` or `blackbox-tcp` targets in `_container_data/prometheus/prometheus.yml` and restart `prometheus`.
 
 ## Disclaimer
 

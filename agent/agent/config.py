@@ -61,6 +61,7 @@ class LangfuseConfig(BaseModel):
 
     enabled: bool = False
     host: str = "http://langfuse_web:3000"
+    media_internal_host: str | None = None
     environment: str = "dev"
     sample_rate: float = 1.0
 

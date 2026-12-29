@@ -5,17 +5,14 @@ explorer (size = population, hover = growth / labour force) and an
 age-structure pyramid showing 0–14 / 15–64 / 65+ shares over time.
 """
 
-from core.page_helpers import fetch_indicator_slice
+from core.page_helpers import fetch_indicator_slice, with_country_names
 from core.plotting import apply_plotly_theme
-from core.postgres_client import (
-    get_world_bank_country_mapping,
-)
 from core.theming import get_color, get_colorway
 import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
 
-from pages.page_utils import get_shared_selected_countries, render_page_from_config
+from pages.page_utils import get_selected_country_codes, render_page_from_config, select_year_slice
 
 PAGE_TITLE = "Demography"
 AGE_0_14_INDICATOR_ID = "SP.POP.0014.TO.ZS"
@@ -71,40 +68,19 @@ def _render_demography_bubble() -> None:
         st.divider()
         return
 
-    country_map = get_world_bank_country_mapping()
-    if not country_map.is_empty() and {"id", "value"}.issubset(set(country_map.columns)):
-        country_map = country_map.select(
-            [
-                pl.col("id").cast(pl.Utf8).str.to_uppercase().alias("economy"),
-                pl.col("value").cast(pl.Utf8).alias("country_name"),
-            ]
-        )
-        joined_df = joined_df.join(country_map, on="economy", how="left")
+    joined_df = with_country_names(joined_df)
 
-    joined_df = joined_df.with_columns(
-        pl.coalesce([pl.col("country_name"), pl.col("economy")]).alias("country_name")
-    )
-
-    year_options = joined_df.select("year").unique().sort("year").get_column("year").to_list()
-    if not year_options:
-        st.info("Demography bubble chart is unavailable because years are missing.")
-        st.divider()
-        return
-
-    selected_year = st.select_slider(
+    selection = select_year_slice(
+        joined_df,
         "Bubble chart year",
-        options=year_options,
-        value=year_options[-1],
         key="demography_bubble_year",
+        missing_years="Demography bubble chart is unavailable because years are missing.",
+        no_observations="No demography observations are available for this year.",
     )
-
-    year_df = joined_df.filter(pl.col("year") == int(selected_year)).sort(
-        "total_population", descending=True
-    )
-    if year_df.is_empty():
-        st.info("No demography observations are available for this year.")
-        st.divider()
+    if selection is None:
         return
+    selected_year, year_df = selection
+    year_df = year_df.sort("total_population", descending=True)
 
     plot_df = year_df.to_pandas()
     pop_max = float(plot_df["total_population"].max() or 1.0)
@@ -188,24 +164,10 @@ def _render_age_structure_deep_dive() -> None:
     latest_year = int(joined.select(pl.col("year").max()).item())
     snapshot = joined.filter(pl.col("year") == latest_year)
 
-    country_map = get_world_bank_country_mapping()
-    if not country_map.is_empty() and {"id", "value"}.issubset(set(country_map.columns)):
-        country_map = country_map.select(
-            [
-                pl.col("id").cast(pl.Utf8).str.to_uppercase().alias("economy"),
-                pl.col("value").cast(pl.Utf8).alias("country_name"),
-            ]
-        )
-        snapshot = snapshot.join(country_map, on="economy", how="left")
-    snapshot = snapshot.with_columns(
-        pl.col("country_name").fill_null(pl.col("economy")).alias("country_name")
-    )
+    snapshot = with_country_names(snapshot)
 
-    selected_iso_codes = {
-        str(c).strip().upper() for c in get_shared_selected_countries() if str(c).strip()
-    }
     snapshot = snapshot.with_columns(
-        pl.when(pl.col("economy").is_in(list(selected_iso_codes)))
+        pl.when(pl.col("economy").is_in(get_selected_country_codes()))
         .then(pl.lit("Selected"))
         .otherwise(pl.lit("Other"))
         .alias("group")

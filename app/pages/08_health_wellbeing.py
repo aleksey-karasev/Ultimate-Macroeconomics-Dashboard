@@ -7,18 +7,21 @@ to the Hans-Rosling bubble on page 01 but over health metrics).
 
 import math
 
-from core.page_helpers import fetch_indicator_slice
-from core.plotting import apply_plotly_theme
-from core.postgres_client import (
-    get_world_bank_country_mapping,
-    get_world_bank_country_regions,
+from core.country_charts import build_region_animation
+from core.page_helpers import (
+    fetch_indicator_slice,
+    prepare_country_regions,
+    top_with_selected,
+    with_country_names,
 )
+from core.plotting import apply_plotly_theme
+from core.postgres_client import get_world_bank_country_regions
 from core.theming import get_color, get_colorway
 import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
 
-from pages.page_utils import get_shared_selected_countries, render_page_from_config
+from pages.page_utils import get_selected_country_codes, render_page_from_config, select_year_slice
 
 PAGE_TITLE = "Health and wellbeing"
 LIFE_EXP_FEMALE_ID = "SP.DYN.LE00.FE.IN"
@@ -52,54 +55,24 @@ def _render_life_expectancy_gap_overview() -> None:
         (pl.col("life_exp_female") - pl.col("life_exp_male")).alias("gap_years")
     )
 
-    year_options = joined_df.select("year").unique().sort("year").get_column("year").to_list()
-    if not year_options:
-        st.info("Life-expectancy gap bar is unavailable because years are missing.")
-        st.divider()
-        return
-
-    selected_year = st.select_slider(
+    selection = select_year_slice(
+        joined_df,
         "Snapshot year",
-        options=year_options,
-        value=year_options[-1],
         key="health_lifeexp_gap_year",
+        missing_years="Life-expectancy gap bar is unavailable because years are missing.",
+        no_observations="No life-expectancy gap observations are available for this year.",
     )
-
-    year_df = joined_df.filter(pl.col("year") == int(selected_year))
-    if year_df.is_empty():
-        st.info("No life-expectancy gap observations are available for this year.")
-        st.divider()
+    if selection is None:
         return
+    selected_year, year_df = selection
 
-    country_map = get_world_bank_country_mapping()
-    if not country_map.is_empty() and {"id", "value"}.issubset(set(country_map.columns)):
-        country_map = country_map.select(
-            [
-                pl.col("id").cast(pl.Utf8).str.to_uppercase().alias("economy"),
-                pl.col("value").cast(pl.Utf8).alias("country_name"),
-            ]
-        )
-        year_df = year_df.join(country_map, on="economy", how="left")
+    year_df = with_country_names(year_df)
 
-    year_df = year_df.with_columns(
-        pl.col("country_name").fill_null(pl.col("economy")).alias("country_name"),
+    selected_iso_codes = get_selected_country_codes()
+
+    combined_df = top_with_selected(
+        year_df, by="gap_years", n=TOP_N_GAPS, selected=selected_iso_codes
     )
-
-    selected_iso_codes = [
-        str(code).strip().upper() for code in get_shared_selected_countries() if str(code).strip()
-    ]
-
-    top_df = year_df.sort("gap_years", descending=True).head(TOP_N_GAPS)
-    top_economies = set(top_df.get_column("economy").to_list())
-
-    extra_selected_df = year_df.filter(
-        pl.col("economy").is_in(selected_iso_codes) & ~pl.col("economy").is_in(list(top_economies))
-    )
-
-    combined_df = pl.concat([top_df, extra_selected_df], how="vertical_relaxed").sort(
-        "gap_years", descending=False
-    )
-
     if combined_df.is_empty():
         st.info("No countries to display for this year.")
         st.divider()
@@ -183,14 +156,7 @@ def _render_health_transition_deep_dive() -> None:
         st.info("Health transition animation is unavailable.")
         return
 
-    regions_df = regions_df.select(
-        [
-            pl.col("id").cast(pl.Utf8).str.to_uppercase().alias("economy"),
-            pl.col("value").cast(pl.Utf8).alias("country_name"),
-            pl.col("region").cast(pl.Utf8).alias("region"),
-        ]
-    )
-
+    regions_df = prepare_country_regions(regions_df)
     joined = (
         fert.join(u5, on=["year", "economy"])
         .join(pop, on=["year", "economy"])
@@ -203,59 +169,24 @@ def _render_health_transition_deep_dive() -> None:
         return
 
     plot_df = joined.to_pandas().sort_values(["year", "country_name"])
-    regions = sorted(plot_df["region"].dropna().unique().tolist())
-    years = sorted(plot_df["year"].dropna().unique().tolist())
-    palette = get_colorway()
-    region_colors = {
-        region: palette[idx % len(palette)] if palette else None
-        for idx, region in enumerate(regions)
-    }
-    pop_max = float(plot_df["pop"].max() or 1.0)
-    sizeref = 2.0 * pop_max / (55.0 * 55.0)
-
-    def _build_year_traces(year_value: int) -> list[go.Scatter]:
-        """Return one scatter trace per region for the given year (one animation frame)."""
-        year_df = plot_df[plot_df["year"] == year_value]
-        traces: list[go.Scatter] = []
-        for region in regions:
-            sub = year_df[year_df["region"] == region]
-            traces.append(
-                go.Scatter(
-                    x=sub["tfr"],
-                    y=sub["u5m"],
-                    mode="markers",
-                    name=region,
-                    marker={
-                        "size": sub["pop"],
-                        "sizemode": "area",
-                        "sizeref": sizeref,
-                        "sizemin": 4,
-                        "color": region_colors[region],
-                        "opacity": 0.72,
-                        "line": {"width": 0.5},
-                    },
-                    text=sub["country_name"],
-                    customdata=sub[["economy", "tfr", "u5m", "pop", "region"]].to_numpy(),
-                    hovertemplate=(
-                        "<b>%{text}</b> (%{customdata[0]})<br>"
-                        "Region: %{customdata[4]}<br>"
-                        "Fertility: %{customdata[1]:.2f}<br>"
-                        "Under-5 mortality: %{customdata[2]:.1f}<br>"
-                        "Population: %{customdata[3]:,.0f}<extra></extra>"
-                    ),
-                )
-            )
-        return traces
-
-    initial_traces = _build_year_traces(years[0])
-    frames = [
-        go.Frame(data=_build_year_traces(year_value), name=str(year_value)) for year_value in years
-    ]
+    fig = build_region_animation(
+        plot_df,
+        x="tfr",
+        y="u5m",
+        size="pop",
+        opacity=0.72,
+        hovertemplate=(
+            "<b>%{text}</b> (%{customdata[0]})<br>"
+            "Region: %{customdata[4]}<br>"
+            "Fertility: %{customdata[1]:.2f}<br>"
+            "Under-5 mortality: %{customdata[2]:.1f}<br>"
+            "Population: %{customdata[3]:,.0f}<extra></extra>"
+        ),
+    )
 
     y_min = max(1.0, float(plot_df["u5m"].min()) * 0.8)
     y_max = float(plot_df["u5m"].max()) * 1.2
 
-    fig = go.Figure(data=initial_traces, frames=frames)
     fig.update_layout(
         title="Fertility vs Under-5 Mortality over time",
         xaxis_title="Fertility rate (births per woman)",
@@ -266,69 +197,6 @@ def _render_health_transition_deep_dive() -> None:
         ],
         yaxis_type="log",
         yaxis_range=[math.log10(y_min), math.log10(y_max)],
-        margin={"l": 60, "r": 40, "t": 60, "b": 110},
-        updatemenus=[
-            {
-                "type": "buttons",
-                "direction": "left",
-                "showactive": False,
-                "x": 0.1,
-                "xanchor": "right",
-                "y": 0,
-                "yanchor": "top",
-                "pad": {"r": 10, "t": 70},
-                "buttons": [
-                    {
-                        "label": "Play",
-                        "method": "animate",
-                        "args": [
-                            None,
-                            {
-                                "frame": {"duration": 500, "redraw": True},
-                                "fromcurrent": True,
-                            },
-                        ],
-                    },
-                    {
-                        "label": "Pause",
-                        "method": "animate",
-                        "args": [
-                            [None],
-                            {
-                                "frame": {"duration": 0, "redraw": False},
-                                "mode": "immediate",
-                            },
-                        ],
-                    },
-                ],
-            }
-        ],
-        sliders=[
-            {
-                "active": 0,
-                "x": 0.1,
-                "xanchor": "left",
-                "y": 0,
-                "yanchor": "top",
-                "len": 0.9,
-                "pad": {"b": 10, "t": 50},
-                "currentvalue": {"prefix": "Year: "},
-                "steps": [
-                    {
-                        "args": [
-                            [str(year_value)],
-                            {
-                                "frame": {"duration": 0, "redraw": True},
-                                "mode": "immediate",
-                            },
-                        ],
-                        "label": str(year_value),
-                        "method": "animate",
-                    }
-                    for year_value in years
-                ],
-            }
-        ],
     )
     fig = apply_plotly_theme(fig)
 

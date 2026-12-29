@@ -63,11 +63,6 @@ def apply_plotly_theme(fig: go.Figure) -> go.Figure:
     return fig
 
 
-def _apply_plotly_template(fig: go.Figure) -> go.Figure:
-    """Internal alias kept for readability inside the chart builders."""
-    return apply_plotly_theme(fig)
-
-
 def build_candlestick_plot(
     df: pl.DataFrame,
     date_col: str,
@@ -368,7 +363,7 @@ def build_line_plot(
     if df.is_empty():
         fig.add_annotation(text="No historical data.", showarrow=False)
         fig.update_layout(title=title)
-        return _apply_plotly_template(fig)
+        return apply_plotly_theme(fig)
 
     if group_col and group_col in df.columns:
         for (group_val,), group_df in df.partition_by(group_col, as_dict=True).items():
@@ -391,7 +386,7 @@ def build_line_plot(
         if prepared_df.is_empty():
             fig.add_annotation(text="No historical data.", showarrow=False)
             fig.update_layout(title=title)
-            return _apply_plotly_template(fig)
+            return apply_plotly_theme(fig)
         fig.add_trace(
             go.Scatter(
                 x=prepared_df[x_col],
@@ -525,7 +520,7 @@ def build_line_plot(
     unified_hover_title = _build_unified_hover_title()
     if unified_hover_title:
         fig.update_xaxes(unifiedhovertitle_text=unified_hover_title)
-    return _apply_plotly_template(fig)
+    return apply_plotly_theme(fig)
 
 
 def build_distribution_plot(
@@ -562,7 +557,7 @@ def build_distribution_plot(
     if df.is_empty() or val_col not in df.columns:
         fig.add_annotation(text="No data available for distribution.", showarrow=False)
         fig.update_layout(title=title)
-        return _apply_plotly_template(fig)
+        return apply_plotly_theme(fig)
 
     def _add_distribution_trace(
         local_df: pl.DataFrame,
@@ -678,7 +673,7 @@ def build_distribution_plot(
                     annotation_font_size=10,
                 )
 
-    return _apply_plotly_template(fig)
+    return apply_plotly_theme(fig)
 
 
 def build_map_plot(
@@ -709,7 +704,7 @@ def build_map_plot(
     if df.is_empty():
         fig.add_annotation(text="No data available for map.", showarrow=False)
         fig.update_layout(title=title)
-        return _apply_plotly_template(fig)
+        return apply_plotly_theme(fig)
 
     locations = [str(code).upper() for code in df[iso_col].to_list()]
     z_values = df[val_col].to_list()
@@ -751,7 +746,7 @@ def build_map_plot(
         paper_bgcolor="rgba(0,0,0,0)",
     )
 
-    return _apply_plotly_template(fig)
+    return apply_plotly_theme(fig)
 
 
 def build_us_state_choropleth(
@@ -788,7 +783,7 @@ def build_us_state_choropleth(
     if df.is_empty():
         fig.add_annotation(text="No data available for map.", showarrow=False)
         fig.update_layout(title=title)
-        return _apply_plotly_template(fig)
+        return apply_plotly_theme(fig)
 
     locations = [str(code).upper() for code in df[state_col].to_list()]
     z_values = df[val_col].to_list()
@@ -825,7 +820,7 @@ def build_us_state_choropleth(
         paper_bgcolor="rgba(0,0,0,0)",
     )
 
-    return _apply_plotly_template(fig)
+    return apply_plotly_theme(fig)
 
 
 def build_nuts_choropleth(
@@ -868,7 +863,7 @@ def build_nuts_choropleth(
     if df.is_empty():
         fig.add_annotation(text="No data available for map.", showarrow=False)
         fig.update_layout(title=title)
-        return _apply_plotly_template(fig)
+        return apply_plotly_theme(fig)
 
     locations = [str(code) for code in df[region_col].to_list()]
     z_values = df[val_col].to_list()
@@ -909,7 +904,7 @@ def build_nuts_choropleth(
         paper_bgcolor="rgba(0,0,0,0)",
     )
 
-    return _apply_plotly_template(fig)
+    return apply_plotly_theme(fig)
 
 
 def build_region_ranking_bar(
@@ -946,7 +941,7 @@ def build_region_ranking_bar(
     if df.is_empty():
         fig.add_annotation(text="No data available.", showarrow=False)
         fig.update_layout(title=title)
-        return _apply_plotly_template(fig)
+        return apply_plotly_theme(fig)
 
     label = label_col if label_col and label_col in df.columns else region_col
     # Pick the extreme N, then order so the most extreme sits at the top.
@@ -968,7 +963,7 @@ def build_region_ranking_bar(
         yaxis_title=None,
         margin=dict(l=0, r=10, t=50, b=0),
     )
-    return _apply_plotly_template(fig)
+    return apply_plotly_theme(fig)
 
 
 def build_region_trend_lines(
@@ -1027,7 +1022,7 @@ def build_region_trend_lines(
         margin=dict(l=0, r=10, t=50, b=0),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
     )
-    return _apply_plotly_template(fig)
+    return apply_plotly_theme(fig)
 
 
 class GraphBox:

@@ -1374,7 +1374,7 @@ class MacroAgentGraph:
     def _build_graph(self):
         """Wire every worker into a ``StateGraph`` with conditional edges."""
         # ty cannot see TypedDict's __required_keys__ and __optional_keys__ on AgentState.
-        builder = StateGraph(AgentState)
+        builder = StateGraph(AgentState)  # ty: ignore[invalid-argument-type]
 
         builder.add_node("guardrail", self.guardrail.ainvoke)
         builder.add_node("supervisor", self.supervisor.ainvoke)

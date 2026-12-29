@@ -104,7 +104,7 @@ async def fetch_and_store_fred(series_id: str, sql_uri: str, api_key: str) -> in
         {
             "state": row["state"],
             "year": int(row["year"]),
-            "value": float(row["value"]) if row["value"] is not None else None,
+            "value": row["value"],
             "indicator_id": indicator_id,
         }
         for row in rows

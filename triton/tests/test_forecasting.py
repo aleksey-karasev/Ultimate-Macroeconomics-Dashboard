@@ -7,8 +7,11 @@ not tested here — they need a device and are covered by the end-to-end run.
 
 from __future__ import annotations
 
+import math
+from statistics import NormalDist
 from typing import Any
 
+import numpy as np
 import pytest
 from umd_common import forecasting
 
@@ -36,6 +39,36 @@ def test_moving_average_is_flat_and_shaped() -> None:
     result = forecasting.run("moving_average", _payload({"window": 4}))
     _assert_shape(result, 6)
     assert all(abs(v - result["yhat"][0]) < 1e-9 for v in result["yhat"])
+
+
+@pytest.mark.parametrize("alpha", [0.05, 0.2])
+def test_moving_average_bands_reflect_residuals_and_forecast_horizon(alpha: float) -> None:
+    result = forecasting.run(
+        "moving_average",
+        {
+            "dates": ["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"],
+            "values": [2, 4, 5, 8.5],
+            "model_params": {"window": 2},
+            "n_predict": 4,
+            "alpha": alpha,
+        },
+    )
+    # One-step residuals are 5 - 3 = 2 and 8.5 - 4.5 = 4, giving sample variance 2.
+    z = NormalDist().inv_cdf(1 - alpha / 2)
+    margins = [z * math.sqrt(2 * step) for step in range(1, 5)]
+    assert result["yhat"] == [6.75] * 4
+    assert result["yhat_lower"] == pytest.approx([6.75 - m for m in margins])
+    assert result["yhat_upper"] == pytest.approx([6.75 + m for m in margins])
+
+
+def test_xgboost_lag_features_use_only_observations_before_the_target() -> None:
+    history = np.array([1.0, 3.0, 5.0, 99.0])
+    features, targets = forecasting._build_training_matrix(history, lags=2)
+    np.testing.assert_array_equal(targets, [5, 99])
+    # Both training and recursive prediction use two lags, mean, std and time index.
+    np.testing.assert_array_equal(features, [[1, 3, 2, 1, 2], [3, 5, 4, 1, 3]])
+    next_step = forecasting._features_for_step(history[:3], lags=2, t_index=3)
+    np.testing.assert_array_equal(next_step, features[1:])
 
 
 def test_arima_shape() -> None:

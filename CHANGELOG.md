@@ -4,6 +4,30 @@ All notable changes to **Ultimate Macroeconomics Dashboard** are documented in t
 
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.20]
+
+**Upgrading from v0.19?** Follow the [Langfuse migration guide](README.md#upgrade-langfuse-from-v3) before starting v0.20. Keep `LANGFUSE_MINIO_PASSWORD` and add `LANGFUSE_S3_SECRET_ACCESS_KEY` in `.env` to copy and verify the existing bucket. [Back up Grafana](README.md#monitoring) before upgrading to Grafana 13.
+
+### Changed
+
+- **Tracing.** Langfuse v4 uses ClickHouse 26.3 and replaces MinIO with a private SeaweedFS bucket for trace events and media.
+- **Monitoring.** Prometheus now checks the Langfuse worker and SeaweedFS alongside the web service. The stack includes updated versions of Grafana, Prometheus, OpenTelemetry Collector and the blackbox exporter.
+- **World Bank charts.** The ten dashboard pages now share code for country and year selection, rankings, heatmaps, scatter plots and animated bubble charts.
+- **AI analyst.** The supervisor and workers now validate structured model responses with Pydantic.
+- **Dependencies.** Updated Python packages across all ten services and pinned the Triton inference stack, including Torch 2.14.1 and RAPIDS 26.12.0.
+
+### Fixed
+
+- **FRED state data.** Bulk and on-demand imports preserve fractional values even when a series starts with whole numbers. Missing markers no longer hide a valid observation for the same state and year. Incremental updates leave previously stored years unchanged.
+- **Dashboard startup.** Charts wait until the data disclaimer closes, preventing a redraw from interrupting a map. Pressing Escape loads the page without recording acceptance.
+- **AI chat.** Failed streaming requests now show the HTTP status and an excerpt of the server response.
+- **GPU clustering.** PCA projections in 2D and 3D now run on cuML. An unsupported argument previously forced them onto the CPU.
+
+### Added
+
+- A [Langfuse smoke test](README.md#langfuse-tracing) that checks stored observations, token counts and access to signed media without calling an LLM.
+- A [contribution guide](CONTRIBUTING.md) and regression tests for chat routing and streaming, Qdrant searches, World Bank charts, data imports, document conversion and model inference.
+
 ## [v0.19]
 
 ### Fixed

@@ -193,6 +193,9 @@ def agent_chat_stream(
                 f"{resolved_base_url}/chat/stream",
                 json=payload,
             ) as response:
+                # The error formatter reads response.text after the stream closes.
+                if not response.is_success:
+                    response.read()
                 response.raise_for_status()
                 for raw_line in response.iter_lines():
                     line = str(raw_line or "").strip()

@@ -6,18 +6,19 @@ latest year where all three sectors are reported, and a stacked-area
 small-multiples view of how each country's mix has shifted over time.
 """
 
-from core.page_helpers import fetch_indicator_slice
+from core.page_helpers import country_names_by_iso, fetch_indicator_slice
 from core.plotting import apply_plotly_theme
-from core.postgres_client import (
-    get_world_bank_country_codes,
-    get_world_bank_country_mapping,
-)
+from core.postgres_client import get_world_bank_country_codes
 from core.theming import get_color
 import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
 
-from pages.page_utils import get_shared_selected_countries, render_page_from_config
+from pages.page_utils import (
+    get_selected_country_codes,
+    get_shared_selected_countries,
+    render_page_from_config,
+)
 
 ECONOMY_STRUCTURE_INDICATORS = [
     ("Agriculture", "NV.AGR.TOTL.ZS", "sector_agriculture"),
@@ -25,24 +26,6 @@ ECONOMY_STRUCTURE_INDICATORS = [
     ("Services", "NV.SRV.TOTL.ZS", "sector_services"),
 ]
 PAGE_TITLE = "Economy Structure"
-
-
-def _build_country_labels() -> tuple[list[str], dict[str, str], dict[str, str]]:
-    """Return ``(sorted ISO codes, label_by_iso, name_by_iso)`` for selectboxes."""
-    country_options = sorted(get_world_bank_country_codes())
-    country_mapping_df = get_world_bank_country_mapping()
-    label_by_iso: dict[str, str] = {}
-    name_by_iso: dict[str, str] = {}
-    if not country_mapping_df.is_empty() and {"id", "value"}.issubset(
-        set(country_mapping_df.columns)
-    ):
-        for row in country_mapping_df.to_dicts():
-            iso = str(row.get("id", "")).strip().upper()
-            name = str(row.get("value", "")).strip()
-            if iso and name:
-                label_by_iso[iso] = f"{name} ({iso})"
-                name_by_iso[iso] = name
-    return country_options, label_by_iso, name_by_iso
 
 
 def _resolve_default_structure_country(country_options: list[str]) -> str | None:
@@ -62,55 +45,52 @@ def _resolve_default_structure_country(country_options: list[str]) -> str | None
     return country_options[0]
 
 
-def _build_economy_structure_data(
-    country_code: str,
-) -> tuple[pl.DataFrame, int | None]:
-    """Compute the latest year where all three sectors are reported and the row values.
+def _build_sector_timeseries(
+    country_code: str | None, *, require_all: bool = False
+) -> pl.DataFrame:
+    """Join sectors by year for one country or the global cross-country mean.
 
-    Returns:
-        ``(structure_df, latest_year)`` — empty frame and ``None`` when no
-        common year exists for the country.
+    The donut requires all three sectors. Trajectories use the available series.
     """
-    latest_common_year_df: pl.DataFrame | None = None
-
+    panel: pl.DataFrame | None = None
     for sector_name, indicator_id, _ in ECONOMY_STRUCTURE_INDICATORS:
-        sector_df = fetch_indicator_slice(indicator_id, country_code=country_code)
-        if sector_df.is_empty():
-            return pl.DataFrame(), None
-
-        sector_year_df = sector_df.select(
-            [
-                pl.col("year"),
-                pl.col("value").alias(sector_name),
-            ]
+        data = fetch_indicator_slice(
+            indicator_id, country_code=country_code if country_code is not None else "ALL"
         )
+        if data.is_empty():
+            if require_all:
+                return pl.DataFrame()
+            continue
 
-        if latest_common_year_df is None:
-            latest_common_year_df = sector_year_df
+        if country_code is None:
+            series = data.group_by("year").agg(pl.col("value").mean().alias(sector_name))
         else:
-            latest_common_year_df = latest_common_year_df.join(
-                sector_year_df,
-                on="year",
-                how="inner",
-            )
+            series = data.select("year", pl.col("value").alias(sector_name))
+        panel = series if panel is None else panel.join(series, on="year", how="inner")
 
-    if latest_common_year_df is None or latest_common_year_df.is_empty():
+    return panel.sort("year") if panel is not None else pl.DataFrame()
+
+
+def _build_economy_structure_data(country_code: str) -> tuple[pl.DataFrame, int | None]:
+    """Get sector shares for the latest year in which all sectors are reported."""
+    panel = _build_sector_timeseries(country_code, require_all=True)
+    if panel.is_empty():
         return pl.DataFrame(), None
 
-    latest_row = latest_common_year_df.sort("year").tail(1)
-    latest_year = int(latest_row.get_column("year")[0])
+    latest = panel.row(-1, named=True)
     structure_df = pl.DataFrame(
-        {
-            "sector": [item[0] for item in ECONOMY_STRUCTURE_INDICATORS],
-            "indicator_id": [item[1] for item in ECONOMY_STRUCTURE_INDICATORS],
-            "color": [get_color(item[2]) for item in ECONOMY_STRUCTURE_INDICATORS],
-            "value": [
-                float(latest_row.get_column(item[0])[0]) for item in ECONOMY_STRUCTURE_INDICATORS
-            ],
-        }
+        [
+            {
+                "sector": name,
+                "indicator_id": indicator_id,
+                "color": get_color(color_token),
+                "value": float(latest[name]),
+            }
+            for name, indicator_id, color_token in ECONOMY_STRUCTURE_INDICATORS
+        ]
     ).filter(pl.col("value").is_not_null() & (pl.col("value") >= 0))
 
-    return structure_df, latest_year
+    return structure_df, int(latest["year"])
 
 
 def _build_economy_structure_pie(
@@ -147,11 +127,9 @@ def _render_economy_structure_section() -> None:
     """Render the country selector + sector donut block at the top of the page."""
     st.subheader("Economy Structure")
 
-    country_options, label_by_iso, name_by_iso = _build_country_labels()
-    if not country_options:
-        st.info("Country selector is unavailable right now.")
-        return
-
+    country_options = sorted(get_world_bank_country_codes())
+    name_by_iso = country_names_by_iso()
+    label_by_iso = {iso: f"{name} ({iso})" for iso, name in name_by_iso.items()}
     default_country = _resolve_default_structure_country(country_options)
     if default_country is None:
         st.info("Country selector is unavailable right now.")
@@ -187,44 +165,6 @@ def _render_economy_structure_section() -> None:
     )
 
     st.divider()
-
-
-def _build_sector_timeseries(country_code: str | None) -> tuple[pl.DataFrame, str | None]:
-    """Inner-join the three sector series into one ``year`` × sectors panel.
-
-    Args:
-        country_code: ISO code, or ``None`` to use the global cross-country mean.
-
-    Returns:
-        ``(panel_df, country_code)`` — panel is empty when any sector is missing.
-    """
-    rows: list[pl.DataFrame] = []
-    for sector_name, indicator_id, _ in ECONOMY_STRUCTURE_INDICATORS:
-        if country_code is None:
-            slice_df = fetch_indicator_slice(indicator_id, country_code="ALL")
-            if slice_df.is_empty():
-                continue
-            agg_df = slice_df.group_by("year").agg(pl.col("value").mean().alias(sector_name))
-            slice_df = agg_df
-        else:
-            slice_df = fetch_indicator_slice(indicator_id, country_code=country_code)
-            if slice_df.is_empty():
-                continue
-            slice_df = slice_df.select(["year", pl.col("value").alias(sector_name)])
-
-        rows.append(slice_df)
-
-    if not rows:
-        return pl.DataFrame(), None
-
-    panel = rows[0]
-    for extra in rows[1:]:
-        panel = panel.join(extra, on="year", how="inner")
-
-    panel = panel.sort("year")
-    if panel.is_empty():
-        return pl.DataFrame(), country_code
-    return panel, country_code
 
 
 def _build_sector_area(panel: pl.DataFrame, title: str) -> go.Figure:
@@ -264,13 +204,11 @@ def _render_sector_trajectory_deep_dive() -> None:
         "shows the global cross-country mean."
     )
 
-    selected_codes = [
-        str(code).strip().upper() for code in get_shared_selected_countries() if str(code).strip()
-    ][:4]
-    _, label_by_iso, name_by_iso = _build_country_labels()
+    selected_codes = get_selected_country_codes()[:4]
+    name_by_iso = country_names_by_iso()
 
     if not selected_codes:
-        panel, _ = _build_sector_timeseries(None)
+        panel = _build_sector_timeseries(None)
         if panel.is_empty():
             st.info("Sector trajectory data is unavailable.")
             return
@@ -284,13 +222,12 @@ def _render_sector_trajectory_deep_dive() -> None:
 
     columns = st.columns(min(2, len(selected_codes)))
     for index, code in enumerate(selected_codes):
-        panel, _ = _build_sector_timeseries(code)
-        if panel.is_empty():
-            with columns[index % len(columns)]:
-                st.info(f"No sector data available for {code}.")
-            continue
-        country_name = name_by_iso.get(code, code)
+        panel = _build_sector_timeseries(code)
         with columns[index % len(columns)]:
+            if panel.is_empty():
+                st.info(f"No sector data available for {code}.")
+                continue
+            country_name = name_by_iso.get(code, code)
             fig = _build_sector_area(panel, title=f"{country_name} ({code})")
             st.plotly_chart(fig, width="stretch")
 

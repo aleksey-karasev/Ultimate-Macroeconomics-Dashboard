@@ -8,6 +8,7 @@ pytest-asyncio dependency (mirrors ``test_wb_client.py``).
 import asyncio
 
 import httpx
+import polars as pl
 from src.utils import fred_client
 
 
@@ -68,12 +69,28 @@ def test_parse_regional_panel_drops_nulls_and_unknown_fips_and_dedups():
         "2020-01-01": [
             {"region": "California", "code": "06", "value": None, "series_id": "X"},  # null → drop
             {"region": "Nowhere", "code": "99", "value": 1.0, "series_id": "Y"},  # bad FIPS → drop
-            {"region": "Texas", "code": "48", "value": 5.0, "series_id": "Z"},
+            {"region": "Texas", "code": "48", "value": ".", "series_id": "Z"},
+            {"region": "Texas", "code": "48", "value": "5.25", "series_id": "Z"},
             {"region": "Texas", "code": "48", "value": 7.0, "series_id": "Z"},  # dup (state,year)
         ]
     }
     rows, _ = fred_client.parse_regional_panel(panel)
-    assert rows == [{"state": "TX", "year": 2020, "value": 5.0}]
+    assert rows == [{"state": "TX", "year": 2020, "value": 5.25}]
+
+
+def test_parse_regional_panel_preserves_decimals_after_whole_numbers() -> None:
+    # Two full years of integers fill Polars' default 100-row inference window.
+    panel = {
+        "2020-01-01": [{"code": fips, "value": 0} for fips in fred_client.FIPS_TO_STATE],
+        "2021-01-01": [{"code": fips, "value": 4} for fips in fred_client.FIPS_TO_STATE],
+        "2022-01-01": [{"code": "06", "value": 4.75}, {"code": "48", "value": -0.125}],
+    }
+
+    rows, _ = fred_client.parse_regional_panel(panel)
+    values = pl.DataFrame(rows)["value"]
+    assert values.tail(2).to_list() == [4.75, -0.125]
+    assert values.dtype == pl.Float64
+    assert values[0] == 0.0
 
 
 def test_state_records_from_names_uses_fred_name_then_static_fallback():

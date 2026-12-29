@@ -6,17 +6,14 @@ Accountability, Regulatory Quality and Political Stability, plus a
 country × dimension heatmap for the latest year.
 """
 
-from core.page_helpers import fetch_indicator_slice
+from core.page_helpers import country_names_by_iso, country_year_matrix, fetch_indicator_slice
 from core.plotting import apply_plotly_theme
-from core.postgres_client import (
-    get_world_bank_country_mapping,
-)
 from core.theming import get_color, get_colorway, get_diverging_colorscale
 import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
 
-from pages.page_utils import get_shared_selected_countries, render_page_from_config
+from pages.page_utils import get_selected_country_codes, render_page_from_config, select_year_slice
 
 PAGE_TITLE = "Governance and Institutions"
 
@@ -67,37 +64,20 @@ def _render_wgi_radar_overview() -> None:
         st.divider()
         return
 
-    year_options = panel_df.select("year").unique().sort("year").get_column("year").to_list()
-    if not year_options:
-        st.info("WGI radar is unavailable because years are missing.")
-        st.divider()
-        return
-
-    selected_year = st.select_slider(
+    selection = select_year_slice(
+        panel_df,
         "Radar year",
-        options=year_options,
-        value=year_options[-1],
         key="governance_radar_year",
+        missing_years="WGI radar is unavailable because years are missing.",
+        no_observations="No WGI observations are available for this year.",
     )
-
-    year_panel = panel_df.filter(pl.col("year") == int(selected_year))
-    if year_panel.is_empty():
-        st.info("No WGI observations are available for this year.")
-        st.divider()
+    if selection is None:
         return
+    selected_year, year_panel = selection
 
-    country_map = get_world_bank_country_mapping()
-    name_by_iso: dict[str, str] = {}
-    if not country_map.is_empty() and {"id", "value"}.issubset(set(country_map.columns)):
-        for row in country_map.to_dicts():
-            iso = str(row.get("id", "")).strip().upper()
-            name = str(row.get("value", "")).strip()
-            if iso and name:
-                name_by_iso[iso] = name
+    name_by_iso = country_names_by_iso()
 
-    selected_iso_codes = [
-        str(code).strip().upper() for code in get_shared_selected_countries() if str(code).strip()
-    ]
+    selected_iso_codes = get_selected_country_codes()
 
     axis_categories = dimension_cols + [dimension_cols[0]]
     fig = go.Figure()
@@ -215,28 +195,7 @@ def _render_wgi_heatmap_deep_dive() -> None:
     panel = series.filter(pl.col("economy").is_in(keep_economies))
     years = sorted(int(y) for y in panel.select("year").unique().to_series().to_list())
 
-    country_map = get_world_bank_country_mapping()
-    name_by_iso: dict[str, str] = {}
-    if not country_map.is_empty() and {"id", "value"}.issubset(set(country_map.columns)):
-        for row in country_map.to_dicts():
-            iso = str(row.get("id", "")).strip().upper()
-            nm = str(row.get("value", "")).strip()
-            if iso and nm:
-                name_by_iso[iso] = nm
-
-    pivot = panel.pivot(values="wgi", index="economy", on="year", aggregate_function="mean")
-    rows_by_economy = {row["economy"]: row for row in pivot.to_dicts()}
-
-    z = []
-    y_labels = []
-    for econ in keep_economies:
-        row = rows_by_economy.get(econ)
-        if row is None:
-            continue
-        z.append([row.get(str(year)) for year in years])
-        country_name = name_by_iso.get(econ, econ)
-        y_labels.append(f"{country_name} ({econ})")
-
+    z, y_labels = country_year_matrix(panel, value_col="wgi", economies=keep_economies, years=years)
     if not z:
         st.info("Could not build heatmap matrix.")
         return

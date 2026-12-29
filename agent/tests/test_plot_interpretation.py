@@ -1,7 +1,6 @@
 """Exercise the vision endpoint and SDK serialization with an offline transport."""
 
 import json
-from pathlib import Path
 import runpy
 from unittest.mock import AsyncMock, Mock
 
@@ -10,19 +9,11 @@ import httpx2
 import openai
 import pytest
 
-from agent import settings, tools, tracing
+from agent import tools, tracing
 
 
-def test_vision_completion_and_shutdown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "config.yaml").write_text(
-        "shared: {openai_llm_model: test-vision}\n"
-        "python_sandbox: {port: 8004}\ndownloader_extra: {port: 8003}\n"
-    )
-    for key in ("OPENAI_API_KEY", "POSTGRES_LLM_USER", "POSTGRES_LLM_PASSWORD"):
-        monkeypatch.setenv(key, "test")
-    monkeypatch.setattr(settings, "get_settings", settings.Settings)
-    monkeypatch.setattr(tools, "configure_runtime", lambda **kwargs: None)
+@pytest.mark.usefixtures("offline_config")
+def test_vision_completion_and_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
     close, flush = AsyncMock(), Mock()
     monkeypatch.setattr(tools, "aclose_runtime_clients", close)
     monkeypatch.setattr(tracing, "flush", flush)
@@ -30,7 +21,7 @@ def test_vision_completion_and_shutdown(tmp_path: Path, monkeypatch: pytest.Monk
     def complete(request: httpx2.Request) -> httpx2.Response:
         assert request.url.path == "/v1/chat/completions"
         body = json.loads(request.content)
-        assert body["model"] == "test-vision"
+        assert body["model"] == "test-model"
         assert body["stream"] is False
         image = body["messages"][1]["content"][1]
         assert image["image_url"]["url"] == "data:image/png;base64,cG5n"
@@ -40,7 +31,7 @@ def test_vision_completion_and_shutdown(tmp_path: Path, monkeypatch: pytest.Monk
                 "id": "test",
                 "object": "chat.completion",
                 "created": 1,
-                "model": "test-vision",
+                "model": "test-model",
                 "choices": [
                     {
                         "index": 0,

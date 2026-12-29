@@ -139,7 +139,7 @@ def parse_regional_panel(
     """Flatten a regional panel into ``{state, year, value}`` rows + FRED names.
 
     Maps each observation to a state via its FIPS ``code`` and dedups to one
-    value per ``(state, year)``, dropping unknown FIPS and null values.
+    numeric value per ``(state, year)``, dropping unknown FIPS and missing values.
     """
     seen: set[tuple[str, int]] = set()
     rows: list[dict[str, Any]] = []
@@ -158,8 +158,10 @@ def parse_regional_panel(
             region_name = record.get("region")
             if isinstance(region_name, str) and region_name.strip():
                 names.setdefault(fips, region_name.strip())
-            value = record.get("value")
-            if value is None:
+            # A missing marker (".") must not claim the state-year before a valid value.
+            try:
+                value = float(record["value"])
+            except (KeyError, TypeError, ValueError):
                 continue
             key = (abbrev, year)
             if key in seen:

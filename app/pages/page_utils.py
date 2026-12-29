@@ -13,37 +13,58 @@ from pathlib import Path
 from typing import Any, Callable
 
 from core.app_logging import log_page_render
+from core.page_helpers import country_names_by_iso
 from core.plotting import GraphBox
-from core.postgres_client import (
-    get_world_bank_country_codes,
-    get_world_bank_country_mapping,
-)
+from core.postgres_client import get_world_bank_country_codes
+import polars as pl
 import streamlit as st
 
 logger = logging.getLogger(__name__)
 
 INDICATOR_CONFIG = Path("_configs/world_bank_download_config.json")
-DEFAULT_COUNTRY_ALIASES = {
-    "USA": "United States",
-    "CHN": "China",
-    "DEU": "Germany",
-}
+DEFAULT_COUNTRY_CODES = ("USA", "CHN", "DEU")
 MAX_COUNTRY_SELECTION = 10
 SHARED_COUNTRIES_STATE_KEY = "wb_selected_countries"
 
 
 def get_shared_selected_countries() -> list[str]:
-    """Return the country ISO codes shared across every World Bank page.
-
-    Pages read this in ``after_graphs_renderer`` callbacks instead of building
-    their own per-page session keys, so the user's choice carries across the
-    whole Dashboard section.
-    """
+    """Return the shared multiselect values in the user's original order."""
     return list(st.session_state.get(SHARED_COUNTRIES_STATE_KEY, []) or [])
 
 
+def get_selected_country_codes() -> list[str]:
+    """Normalize nonblank codes while preserving the selection order for charts."""
+    return [
+        str(code).strip().upper() for code in get_shared_selected_countries() if str(code).strip()
+    ]
+
+
+def select_year_slice(
+    data: pl.DataFrame,
+    label: str,
+    *,
+    key: str,
+    missing_years: str,
+    no_observations: str,
+) -> tuple[int, pl.DataFrame] | None:
+    """Render a year slider for an overview chart, defaulting to the latest year."""
+    years = data.get_column("year").unique().sort().to_list()
+    if not years:
+        st.info(missing_years)
+        st.divider()
+        return None
+
+    year = st.select_slider(label, options=years, value=years[-1], key=key)
+    snapshot = data.filter(pl.col("year") == int(year))
+    if snapshot.is_empty():
+        st.info(no_observations)
+        st.divider()
+        return None
+    return year, snapshot
+
+
 @st.cache_data(show_spinner=False)
-def _load_indicator_config() -> dict[str, list[dict[str, Any]]]:
+def load_dashboard_config() -> dict[str, list[dict[str, Any]]]:
     """Load and cache the WB indicator config; return an empty dict on failure."""
     try:
         loaded = json.loads(INDICATOR_CONFIG.read_text(encoding="utf-8"))
@@ -51,52 +72,25 @@ def _load_indicator_config() -> dict[str, list[dict[str, Any]]]:
         logger.warning("Could not load %s: %s", INDICATOR_CONFIG, exc)
         return {}
 
-    if isinstance(loaded, dict):
-        return loaded
-
-    return {}
-
-
-def load_dashboard_config() -> dict[str, list[dict[str, Any]]]:
-    """Public alias used by the clustering page; returns the cached config dict."""
-    return _load_indicator_config()
+    return loaded if isinstance(loaded, dict) else {}
 
 
 def _collect_items(
     config_data: dict[str, list[dict[str, Any]]], section_keys: list[str]
 ) -> list[dict[str, Any]]:
-    """Flatten the indicators from ``section_keys`` into one list, in order.
-
-    Args:
-        config_data: Loaded indicator config (section -> list of item dicts).
-        section_keys: Section names to pull from, in display order.
-
-    Returns:
-        List of ``{"id", "name", ...}`` dicts ready to feed ``GraphBox``.
-    """
-    items: list[dict[str, Any]] = []
-    for section in section_keys:
-        for item in config_data.get(section, []):
-            if "id" in item and "name" in item:
-                items.append(item)
-    return items
+    """Collect indicators with IDs and names in the page's section order."""
+    return [
+        item
+        for section in section_keys
+        for item in config_data.get(section, [])
+        if "id" in item and "name" in item
+    ]
 
 
 def _resolve_default_countries(available_countries: list[str]) -> list[str]:
-    """Pick the subset of :data:`DEFAULT_COUNTRY_ALIASES` actually present in the DB."""
-    if not available_countries:
-        return []
-
-    normalized_to_original = {
-        str(code).strip().upper(): str(code).strip() for code in available_countries
-    }
-
-    defaults: list[str] = []
-    for iso_code in DEFAULT_COUNTRY_ALIASES:
-        key = iso_code.strip().upper()
-        if key in normalized_to_original:
-            defaults.append(normalized_to_original[key])
-    return defaults
+    """Keep default order and use the exact casing present in the database."""
+    available = {code.strip().upper(): code.strip() for code in available_countries}
+    return [available[code] for code in DEFAULT_COUNTRY_CODES if code in available]
 
 
 def render_country_selector(page_title: str) -> list[str]:
@@ -108,8 +102,7 @@ def render_country_selector(page_title: str) -> list[str]:
     (``"Germany (DEU)"``) when the country lookup table is available.
 
     Args:
-        page_title: Ignored beyond logging — kept for backwards compatibility
-            with callers that still pass it.
+        page_title: Retained for callers that pass it. All pages use the same key.
 
     Returns:
         List of selected ISO codes (capped at
@@ -117,16 +110,7 @@ def render_country_selector(page_title: str) -> list[str]:
     """
     del page_title  # the selection is shared across pages — no per-page key
     country_options = get_world_bank_country_codes()
-    country_mapping_df = get_world_bank_country_mapping()
-    label_by_iso: dict[str, str] = {}
-    if not country_mapping_df.is_empty() and {"id", "value"}.issubset(
-        set(country_mapping_df.columns)
-    ):
-        for row in country_mapping_df.to_dicts():
-            iso = str(row.get("id", "")).strip().upper()
-            name = str(row.get("value", "")).strip()
-            if iso and name:
-                label_by_iso[iso] = f"{name} ({iso})"
+    label_by_iso = {iso: f"{name} ({iso})" for iso, name in country_names_by_iso().items()}
 
     sorted_options = sorted(country_options)
     default_countries = _resolve_default_countries(country_options)
@@ -145,9 +129,7 @@ def render_country_selector(page_title: str) -> list[str]:
         key=SHARED_COUNTRIES_STATE_KEY,
     )
 
-    if len(selected_countries) > MAX_COUNTRY_SELECTION:
-        selected_countries = selected_countries[:MAX_COUNTRY_SELECTION]
-    return selected_countries
+    return selected_countries[:MAX_COUNTRY_SELECTION]
 
 
 def render_page_from_config(
@@ -165,7 +147,7 @@ def render_page_from_config(
     per indicator, and optionally call ``after_graphs_renderer``.
 
     Args:
-        page_title: Page heading; also used to namespace session state.
+        page_title: Heading and page name for the render log.
         section_keys: Section names to pull indicators from.
         caption: Optional one-line description shown under the title.
         before_graphs_renderer: Optional callback rendered after the
@@ -178,7 +160,7 @@ def render_page_from_config(
     if caption:
         st.caption(caption)
 
-    items = _collect_items(_load_indicator_config(), section_keys)
+    items = _collect_items(load_dashboard_config(), section_keys)
 
     if not items:
         st.warning("No indicators found for this page in config.json")

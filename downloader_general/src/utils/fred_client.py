@@ -232,8 +232,8 @@ def parse_regional_panel(
     """Flatten a regional panel into long rows and collect FRED state names.
 
     Maps each observation to a state via its FIPS ``code`` (the reliable key),
-    keeps only rows with a known FIPS and a non-null value, and dedups to one
-    value per ``(state, year)``.
+    keeps only rows with a known FIPS and a numeric value, and dedups to one
+    float per ``(state, year)``.
 
     Args:
         panel: ``{date: [ {region, code, value, series_id}, … ]}`` from
@@ -261,8 +261,11 @@ def parse_regional_panel(
             region_name = record.get("region")
             if isinstance(region_name, str) and region_name.strip():
                 names.setdefault(fips, region_name.strip())
-            value = record.get("value")
-            if value is None:
+            # A run of whole numbers can make Polars infer Int64 and truncate
+            # later fractions before the database schema cast.
+            try:
+                value = float(record["value"])
+            except (KeyError, TypeError, ValueError):
                 continue
             key = (abbrev, year)
             if key in seen:

@@ -5,17 +5,15 @@ an enrolment-ladder deep dive showing primary → secondary → tertiary
 progression across countries.
 """
 
-from core.page_helpers import fetch_indicator_slice
+from core.country_charts import build_country_scatter
+from core.page_helpers import fetch_indicator_slice, with_country_names
 from core.plotting import apply_plotly_theme
-from core.postgres_client import (
-    get_world_bank_country_mapping,
-)
-from core.theming import get_color, get_colorway
+from core.theming import get_colorway
 import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
 
-from pages.page_utils import get_shared_selected_countries, render_page_from_config
+from pages.page_utils import get_selected_country_codes, render_page_from_config
 
 PAGE_TITLE = "Education and Human Capital"
 LITERACY_INDICATOR_ID = "SE.ADT.LITR.ZS"
@@ -74,77 +72,20 @@ def _render_literacy_vs_researchers_overview() -> None:
         st.divider()
         return
 
-    country_map = get_world_bank_country_mapping()
-    if not country_map.is_empty() and {"id", "value"}.issubset(set(country_map.columns)):
-        country_map = country_map.select(
-            [
-                pl.col("id").cast(pl.Utf8).str.to_uppercase().alias("economy"),
-                pl.col("value").cast(pl.Utf8).alias("country_name"),
-            ]
-        )
-        joined_df = joined_df.join(country_map, on="economy", how="left")
+    joined_df = with_country_names(joined_df)
 
-    joined_df = joined_df.with_columns(
-        pl.col("country_name").fill_null(pl.col("economy")).alias("country_name"),
+    fig = build_country_scatter(
+        joined_df,
+        x="literacy_pct",
+        y="researchers_per_million",
+        selected=get_selected_country_codes(),
+        hover_columns=("literacy_year", "researchers_year"),
+        hovertemplate=(
+            "<b>%{text}</b> (%{customdata[0]})<br>"
+            "Literacy: %{x:.2f}% (year %{customdata[1]})<br>"
+            "Researchers/M: %{y:,.0f} (year %{customdata[2]})<extra></extra>"
+        ),
     )
-
-    selected_countries = {
-        str(code).strip().upper() for code in get_shared_selected_countries() if str(code).strip()
-    }
-    joined_df = joined_df.with_columns(
-        pl.when(pl.col("economy").is_in(list(selected_countries)))
-        .then(pl.lit("Selected"))
-        .otherwise(pl.lit("Other"))
-        .alias("country_group")
-    )
-
-    plot_df = joined_df.to_pandas()
-
-    fig = go.Figure()
-    group_colors = {
-        "Other": get_color("reference_line"),
-        "Selected": get_colorway()[0],
-    }
-    for group_name in ("Other", "Selected"):
-        group_rows = plot_df[plot_df["country_group"] == group_name]
-        if group_rows.empty:
-            continue
-        fig.add_trace(
-            go.Scatter(
-                x=group_rows["literacy_pct"],
-                y=group_rows["researchers_per_million"],
-                mode="markers",
-                name=group_name,
-                marker={
-                    "color": group_colors[group_name],
-                    "size": 9,
-                    "opacity": 0.78,
-                    "line": {"width": 0.5},
-                },
-                text=group_rows["country_name"],
-                customdata=group_rows[["economy", "literacy_year", "researchers_year"]].to_numpy(),
-                hovertemplate=(
-                    "<b>%{text}</b> (%{customdata[0]})<br>"
-                    "Literacy: %{x:.2f}% (year %{customdata[1]})<br>"
-                    "Researchers/M: %{y:,.0f} (year %{customdata[2]})<extra></extra>"
-                ),
-            )
-        )
-
-    selected_df = plot_df[plot_df["country_group"] == "Selected"]
-    if not selected_df.empty:
-        fig.add_trace(
-            go.Scatter(
-                x=selected_df["literacy_pct"],
-                y=selected_df["researchers_per_million"],
-                mode="text",
-                text=selected_df["economy"],
-                textposition="top center",
-                showlegend=False,
-                hoverinfo="skip",
-            )
-        )
-
     fig.update_layout(
         title="Literacy vs Research Intensity (latest year per country)",
         xaxis_title="Adult literacy rate (%)",
@@ -177,38 +118,27 @@ def _render_enrollment_ladder_deep_dive() -> None:
         "100% reflect over-age enrollment, not full coverage."
     )
 
-    prim = fetch_indicator_slice(PRIMARY_INDICATOR_ID, value_col="primary")
-    sec_ = fetch_indicator_slice(SECONDARY_INDICATOR_ID, value_col="secondary")
-    ter = fetch_indicator_slice(TERTIARY_INDICATOR_ID, value_col="tertiary")
+    primary = fetch_indicator_slice(PRIMARY_INDICATOR_ID, value_col="primary")
+    secondary = fetch_indicator_slice(SECONDARY_INDICATOR_ID, value_col="secondary")
+    tertiary = fetch_indicator_slice(TERTIARY_INDICATOR_ID, value_col="tertiary")
 
-    if prim.is_empty() and sec_.is_empty() and ter.is_empty():
+    if primary.is_empty() and secondary.is_empty() and tertiary.is_empty():
         st.info("Enrollment ladder data is unavailable.")
         return
 
-    pp = _latest_per_country(prim, value_col="primary", year_col="primary_year")
-    ss = _latest_per_country(sec_, value_col="secondary", year_col="secondary_year")
-    tt = _latest_per_country(ter, value_col="tertiary", year_col="tertiary_year")
+    primary_latest = _latest_per_country(primary, value_col="primary", year_col="primary_year")
+    secondary_latest = _latest_per_country(
+        secondary, value_col="secondary", year_col="secondary_year"
+    )
+    tertiary_latest = _latest_per_country(tertiary, value_col="tertiary", year_col="tertiary_year")
 
-    panel = pp.join(ss, on="economy", how="full", coalesce=True).join(
-        tt, on="economy", how="full", coalesce=True
+    panel = primary_latest.join(secondary_latest, on="economy", how="full", coalesce=True).join(
+        tertiary_latest, on="economy", how="full", coalesce=True
     )
 
-    country_map = get_world_bank_country_mapping()
-    if not country_map.is_empty() and {"id", "value"}.issubset(set(country_map.columns)):
-        country_map = country_map.select(
-            [
-                pl.col("id").cast(pl.Utf8).str.to_uppercase().alias("economy"),
-                pl.col("value").cast(pl.Utf8).alias("country_name"),
-            ]
-        )
-        panel = panel.join(country_map, on="economy", how="left")
-    panel = panel.with_columns(
-        pl.col("country_name").fill_null(pl.col("economy")).alias("country_name")
-    )
+    panel = with_country_names(panel)
 
-    selected_iso_codes = [
-        str(c).strip().upper() for c in get_shared_selected_countries() if str(c).strip()
-    ]
+    selected_iso_codes = get_selected_country_codes()
 
     if selected_iso_codes:
         subset = panel.filter(pl.col("economy").is_in(selected_iso_codes))
@@ -245,9 +175,7 @@ def _render_enrollment_ladder_deep_dive() -> None:
                 orientation="h",
                 name=label,
                 marker={"color": colors[index % len(colors)] if colors else None},
-                customdata=plot_df.get(f"{column}_year")
-                if f"{column}_year" in plot_df.columns
-                else None,
+                customdata=plot_df.get(f"{column}_year"),
                 hovertemplate=(
                     f"<b>%{{y}}</b><br>{label}: %{{x:.1f}}% gross enrollment<extra></extra>"
                 ),

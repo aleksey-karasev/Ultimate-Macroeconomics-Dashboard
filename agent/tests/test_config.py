@@ -44,8 +44,9 @@ def test_missing_required_section_raises() -> None:
 
 
 def test_missing_required_shared_model_raises() -> None:
-    with pytest.raises(ValidationError):
-        SharedConfig()  # ty: ignore[missing-argument]
+    with pytest.raises(ValidationError) as exc:
+        SharedConfig.model_validate({})
+    assert exc.value.errors()[0]["loc"] == ("openai_llm_model",)
 
 
 def test_postgres_uri_percent_encodes_credentials() -> None:

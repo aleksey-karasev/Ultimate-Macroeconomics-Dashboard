@@ -82,6 +82,58 @@ def test_passthrough_when_features_fit_output_dim() -> None:
     assert result["visualization_mode"] == "feature_space"
 
 
+def test_dbscan_keeps_noise_and_feature_order_in_a_padded_3d_plot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(clustering, "_has_cuml", lambda: False)
+    rows = [
+        {"name": "A", "x": 1.0, "y": 2.0},
+        {"name": "B", "x": 50.0, "y": 60.0},
+        {"name": "C", "x": 1.1, "y": 2.1},
+    ]
+    result = clustering.run(
+        {
+            "method": "dbscan",
+            "dataframe": rows,
+            "feature_columns": ["y", "x"],
+            "eps": 0.25,
+            "min_samples": 2,
+            "output_dim": 3,
+        }
+    )
+    assert result["visualization_mode"] == "feature_space"
+    assert result["visualization_labels"] == ["y", "x", "Zero axis"]
+    assert result["visualization_columns"] == ["__viz_x", "__viz_y", "__viz_z"]
+    first, noise, last = result["dataframe"]
+    assert first["cluster"] == last["cluster"] != -1
+    assert noise["cluster"] == -1
+    for source, point in zip(rows, result["dataframe"], strict=True):
+        assert point["name"] == source["name"]
+        assert (point["__viz_x"], point["__viz_y"], point["__viz_z"]) == (
+            source["y"],
+            source["x"],
+            0.0,
+        )
+        assert "cluster" not in source
+
+
+@pytest.mark.parametrize(
+    ("second_row", "reason"),
+    [({}, "missing"), ({"income": None}, "non-numeric"), ({"income": "42"}, "non-numeric")],
+)
+def test_explicit_feature_must_be_numeric_in_every_row(second_row: dict, reason: str) -> None:
+    with pytest.raises(clustering.InputError, match=reason) as error:
+        clustering.run(
+            {
+                "method": "kmeans",
+                "dataframe": [{"income": 10}, second_row],
+                "feature_columns": ["income"],
+                "k": 2,
+            }
+        )
+    assert "income" in str(error.value)
+
+
 def test_no_numeric_features_raises() -> None:
     request = {
         "method": "kmeans",
@@ -92,9 +144,17 @@ def test_no_numeric_features_raises() -> None:
         clustering.run(request)
 
 
-def test_k_greater_than_rows_raises() -> None:
-    request = {"method": "kmeans", "dataframe": _rows(n=3), "k": 5}
-    with pytest.raises(clustering.InputError):
+@pytest.mark.parametrize(
+    ("method", "parameter"),
+    [
+        ("kmeans", "k"),
+        ("spectral", "spectral_n_clusters"),
+        ("hierarchical", "hierarchical_n_clusters"),
+    ],
+)
+def test_cluster_count_cannot_exceed_rows(method: str, parameter: str) -> None:
+    request = {"method": method, "dataframe": _rows(n=3), parameter: 5}
+    with pytest.raises(clustering.InputError, match=parameter):
         clustering.run(request)
 
 

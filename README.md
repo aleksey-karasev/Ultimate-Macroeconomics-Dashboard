@@ -62,13 +62,13 @@ The stack is a set of `Docker` containers following a strict micro-service desig
 
 ## Quick start
 
-**Already running Langfuse v3?** Follow [Upgrade Langfuse from v3](#upgrade-langfuse-from-v3) before starting the new containers. The upgrade changes both the database schemas and the object store.
+**Before upgrading to v0.20**, [migrate Langfuse v3 installations](#upgrade-langfuse-from-v3) and [back up existing Grafana databases](#monitoring). The Langfuse upgrade changes both the database schemas and the object store.
 
 Prerequisites: Docker (with the Compose plugin) and a working **NVIDIA GPU + the NVIDIA Container Toolkit** — the `triton` service reserves the GPU for all model inference.
 
 ```bash
-# 1. Clone the branch with the Langfuse v4 and SeaweedFS configuration
-git clone --branch dev https://github.com/aleksey-karasev/Ultimate-Macroeconomics-Dashboard
+# 1. Clone the v0.20 release
+git clone --branch v0.20 https://github.com/aleksey-karasev/Ultimate-Macroeconomics-Dashboard
 cd Ultimate-Macroeconomics-Dashboard/
 
 # 2. Create the `.env` file (fill in your secrets)
@@ -149,7 +149,7 @@ For the v0.19 stack, schedule a maintenance window and keep the same Compose pro
    docker compose stop langfuse_web langfuse_worker langfuse_minio langfuse_clickhouse
    ```
 
-3. Switch to the updated files. Keep `LANGFUSE_MINIO_PASSWORD` in `.env` and add a new `LANGFUSE_S3_SECRET_ACCESS_KEY`. Preserve the other keys. Upgrade ClickHouse first, then copy the entire old bucket over S3. The migration override uses the existing MinIO volume and refuses to create a missing source volume.
+3. Switch to the v0.20 files. Keep `LANGFUSE_MINIO_PASSWORD` in `.env` and add a new `LANGFUSE_S3_SECRET_ACCESS_KEY`. Preserve the other keys. Upgrade ClickHouse first, then copy the entire old bucket over S3. The migration override uses the existing MinIO volume and refuses to create a missing source volume.
 
    ```bash
    docker compose up -d --wait langfuse_clickhouse
@@ -196,7 +196,7 @@ GitHub Actions runs on pull requests targeting `dev` or `main`, and on pushes to
 * formatting, Ruff linting, `ty`, lockfile checks, and unit/component tests for all 10 Python services;
 * Taplo TOML formatting/linting and markdownlint-cli2 checks using the shared root configs;
 * Docker builds for the application services that fit hosted runners;
-* all 17 Playwright dashboard tests against deterministic offline fixtures and health stubs for GPU/external services.
+* all 18 Playwright dashboard tests against deterministic offline fixtures and health stubs for GPU/external services.
 
 Run the local equivalents with `uv run pytest` in each service and `uv run --with pyyaml==6.0.3 python scripts/check_config.py`.
 

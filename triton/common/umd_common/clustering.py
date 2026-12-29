@@ -221,11 +221,9 @@ def _pca(matrix: np.ndarray, output_dim: int, random_state: int) -> np.ndarray:
         try:
             from cuml.decomposition import PCA as CuPCA
 
-            return np.asarray(
-                CuPCA(
-                    n_components=output_dim, random_state=random_state, output_type="numpy"
-                ).fit_transform(_f32(matrix))
-            )
+            # Only the scikit-learn PCA constructor accepts random_state.
+            reducer = CuPCA(n_components=output_dim, output_type="numpy")
+            return np.asarray(reducer.fit_transform(_f32(matrix)))
         except Exception as exc:  # pragma: no cover - GPU path
             logger.warning("cuML PCA failed, falling back to sklearn: %s", exc)
     from sklearn.decomposition import PCA

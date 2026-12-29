@@ -1,16 +1,13 @@
-"""CPU-runnable tests for the ported clustering logic (``umd_common``).
-
-cuML isn't importable without a GPU, so ``_has_cuml()`` returns False here and
-every path falls back to scikit-learn — which is exactly the fallback the GPU
-image relies on when a cuML call is unsupported. That makes these tests a valid
-check of the algorithm selection, projection branching, and input validation.
-"""
+"""CPU tests for clustering, projection fallbacks and the cuML PCA interface."""
 
 from __future__ import annotations
 
 import math
+import sys
 from typing import Any
+from unittest.mock import Mock
 
+import numpy as np
 import pytest
 from umd_common import clustering
 
@@ -34,6 +31,23 @@ def test_kmeans_labels_and_projection() -> None:
     assert result["visualization_columns"] == ["__viz_x", "__viz_y"]
     assert len(result["dataframe"]) == 8
     assert all("cluster" in row and "__viz_x" in row for row in result["dataframe"])
+
+
+@pytest.mark.parametrize("output_dim", [2, 3])
+def test_pca_uses_cuml_when_available(monkeypatch: pytest.MonkeyPatch, output_dim: int) -> None:
+    # Match the cuML constructor so unsupported keywords trigger the real CPU fallback.
+    class CuPCA:
+        def __init__(self, *, n_components: int, output_type: str) -> None:
+            self.n_components = n_components
+
+        def fit_transform(self, values: np.ndarray) -> np.ndarray:
+            return values[:, : self.n_components]
+
+    monkeypatch.setattr(clustering, "_has_cuml", lambda: True)
+    monkeypatch.setitem(sys.modules, "cuml.decomposition", Mock(PCA=CuPCA))
+    matrix = np.arange(32.0).reshape(8, 4)
+    projected = clustering._pca(matrix, output_dim, random_state=42)
+    np.testing.assert_array_equal(projected, matrix[:, :output_dim])
 
 
 def test_hierarchical_sklearn_path() -> None:

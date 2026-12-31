@@ -6,8 +6,9 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
-from agent.graph import MacroAgentGraph, RAGAgent
+from agent.graph import MacroAgentGraph
 from agent.schemas import AgentState, RAGSearchPlan
+from agent.workers.search import RAGAgent
 import pytest
 from qdrant_client import QdrantClient, models
 

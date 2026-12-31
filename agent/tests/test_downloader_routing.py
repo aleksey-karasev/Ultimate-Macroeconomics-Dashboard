@@ -11,11 +11,11 @@ import asyncio
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
-from agent.graph import DownloaderAgent, MacroAgentGraph, _detect_missing_source
-from agent.schemas import DownloadPlan
+from agent.graph import MacroAgentGraph
+from agent.schemas import AgentState, DownloadPlan
+from agent.workers import data
+from agent.workers.data import DownloaderAgent, _detect_missing_source
 import pytest
-
-from agent import graph
 
 
 def test_build_payload_worldbank() -> None:
@@ -63,11 +63,9 @@ def test_downloader_reports_the_stored_identifier(
     response = {"success": True, "status": "success", "rows_inserted": 10}
     if stored_identifier is not None:
         response["identifier"] = stored_identifier
-    monkeypatch.setattr(graph, "ingest_data", AsyncMock(return_value=response))
+    monkeypatch.setattr(data, "ingest_data", AsyncMock(return_value=response))
 
-    state = cast(
-        graph.AgentState, MacroAgentGraph._build_initial_state("Download regional GDP", [])
-    )
+    state = cast(AgentState, MacroAgentGraph._build_initial_state("Download regional GDP", []))
     state["isolated_worker_task"] = "Download regional GDP"
     result = asyncio.run(DownloaderAgent(llm).ainvoke(state))
 

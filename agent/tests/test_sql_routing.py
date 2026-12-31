@@ -7,12 +7,12 @@ import sqlite3
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
-from agent.graph import MacroAgentGraph, SQLAgent
+from agent.graph import MacroAgentGraph
 from agent.prompts import SQL_AGENT_PREAMBLE
 from agent.schemas import AgentState, SQLGeneration
+from agent.workers import data
+from agent.workers.data import SQLAgent
 import pytest
-
-from agent import graph
 
 
 def _run_sql(monkeypatch: pytest.MonkeyPatch, steps: list[tuple[str, dict]]) -> dict:
@@ -25,7 +25,7 @@ def _run_sql(monkeypatch: pytest.MonkeyPatch, steps: list[tuple[str, dict]]) -> 
     )
     worker = SQLAgent(llm)
     monkeypatch.setattr(worker, "MAX_SQL_STEPS", len(steps))
-    monkeypatch.setattr(graph, "run_sql_query", AsyncMock(side_effect=[r for _, r in steps]))
+    monkeypatch.setattr(data, "run_sql_query", AsyncMock(side_effect=[r for _, r in steps]))
     state = cast(AgentState, MacroAgentGraph._build_initial_state("Look up an indicator", []))
     return asyncio.run(worker.ainvoke(state))
 

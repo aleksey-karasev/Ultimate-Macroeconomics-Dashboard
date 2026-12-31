@@ -15,6 +15,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor setup, local checks and r
 Use the [skill index](.agents/README.md) to choose the workflow for the task. If the client does not discover `.agents/skills/` automatically, read the matching `SKILL.md` directly. Run examples from the repository root unless a skill names a service directory.
 
 - For unfamiliar code or changes spanning services, use [Graphify](.agents/skills/graphify/SKILL.md) to locate callers and tests. Build a missing graph with `python3 .agents/skills/graphify/scripts/graph.py build`. Use `update` after source changes. Verify results against source, especially at HTTP and gRPC boundaries. If unavailable, search the files directly.
+- Use [dev-refactor](.agents/skills/dev-refactor/SKILL.md) for structural changes and [dev-simplify](.agents/skills/dev-simplify/SKILL.md) for local readability improvements. If `dev-smoke` is unavailable, exercise the affected entry points directly before and after the change and compare results.
 - Run [service checks](.agents/skills/verify-service/SKILL.md) for affected services and [configuration checks](.agents/skills/check-config/SKILL.md) when changing Compose, images or service wiring.
 
 ## Project overview
@@ -125,7 +126,7 @@ The paths below are relative to `_container_data/` except for the root `.env`.
 
 `app/` is a **multi-page Streamlit app** (Python, uv-managed) — the sole dashboard frontend. It talks **directly** to the backend services (no BFF): `core/postgres_client.py` reads Postgres with `connectorx` into Polars (read-only LLM role), `core/qdrant_client.py` reads Qdrant for the news/RAG pages, and `core/api_client.py` wraps the agent / forecaster / clustering / docling HTTP APIs (`<SERVICE>_BASE_URL` env override → `http://<service>:<port>` default). `app.py` builds the `st.navigation` shell (Dashboard / Other data / Regional Statistics / AI groups); pages live in `app/pages/` and shared logic in `app/core/`.
 
-**Charts use Plotly.** `app/core/plotting.py` builds the indicator cards and maps. `core/theming.py` loads `themes.yaml` and registers the active theme as the `app` template. Use its colour tokens throughout. The world and US-state choropleths use Plotly's built-in geometries. The NUTS-2 map uses the bundled GISCO GeoJSON (`core/assets.py`, matched via `NUTS_ID`).
+**Charts use Plotly.** `app/core/plotting.py` owns the `GraphBox` Streamlit indicator card and re-exports the chart builders for pages. Edit the figures in `core/indicator_charts.py` (lines, forecasts, distributions and world maps), `core/market_charts.py` (candlesticks and correlations) or `core/regional_charts.py` (FRED and Eurostat maps, rankings and trends). `core/theming.py` loads `themes.yaml`, registers the `app` template and provides `apply_plotly_theme`. Use its colour tokens throughout. The world and US-state choropleths use Plotly's built-in geometries. The NUTS-2 map uses the bundled GISCO GeoJSON (`core/assets.py`, matched via `NUTS_ID`).
 
 For custom World Bank charts, use `core/page_helpers.py` for country names, rankings and heatmap rows, `pages/page_utils.py` for shared selections and year sliders, and `core/country_charts.py` for country scatters and animated regional bubbles. Keep indicator choices, axis ranges and captions on each page. The corresponding tests are `tests/test_world_bank_pages.py` and `tests/test_country_charts.py`.
 
@@ -139,11 +140,11 @@ For offline dashboard tests, `app/tests/test_api_client.py` uses HTTPX mock tran
 
 ### `agent` (LangGraph supervisor)
 
-`agent/agent/graph.py` is the heart of the AI analyst. The flow is:
+`agent/agent/graph.py` screens requests, routes work and streams results. The seven worker classes are implemented in `agent/agent/workers/`: `data.py` (SQL and downloads), `sandbox.py` (Plotly and tables), `search.py` (news and web search) and `chat.py` (conversation). `agent/agent/history.py` extracts text for the guardrail and formats recent messages for worker prompts.
 
 1. **`GuardrailAgent`** — heuristic-first screen. Three regexes (auto-allow for short greetings + in-scope keywords, auto-block for clear red flags) decide most messages without an LLM call; only ambiguous ones escalate to the structured-output LLM.
 2. **`MacroSupervisorAgent`** — plans, picks the next worker, and decides FINISH. Branches off `last_worker_status` (a `Literal["SUCCESS","EMPTY","ERROR","NEEDS_DOWNLOAD","BLOCKED","UNKNOWN"]` returned by every worker) rather than regex-matching prose. Static preamble + macro context block stay constant across turns.
-3. **Workers** (one of `WORKER_NAMES` in `graph.py`) — every worker also receives the last ~3 chat turns so follow-ups disambiguate:
+3. **Workers** (one of `WORKER_NAMES` in `graph.py`) — the SQL, news, web search and chat workers include the last three messages to clarify follow-ups:
    - `sql_agent` explores in up to five steps and defaults to WDI (`db_id = 2`). The last query determines the result. Unresolved SQL failures return `ERROR`. An empty FRED or Eurostat indicator lookup can trigger `NEEDS_DOWNLOAD`, while missing values for a particular year or region return `EMPTY`.
    - `plotly_agent` — generates Plotly code, runs it in `python_sandbox`, returns the figure as an artifact.
    - `table_agent` — Polars transformations on prior worker output.
@@ -271,8 +272,8 @@ Like Langfuse it's an **independent observability stack**: on the default bridge
 ## Conventions worth knowing
 
 - Python services use **Polars**, not Pandas. Don't introduce `pandas` in new backend code (the Streamlit `app` carries `pandas` only because some Streamlit/Plotly widgets require it).
-- **First-party charts are Plotly** in the Streamlit `app` (`app/core/plotting.py` — builders take theme tokens from `core/theming.py`; never hard-code a colour). Agent chat plot artifacts are also **Plotly** JSON (produced by the `plotly_agent` in `python_sandbox`).
-- Agent worker outputs are **Pydantic models** (`agent/agent/schemas.py`); structured-output LLM calls use `with_structured_output(...)`. Adding a worker means: schema in `schemas.py`, tool wrappers in `tools.py`, node + supervisor routing in `graph.py`, and the worker name in `WORKER_NAMES`.
+- **First-party charts are Plotly** in the Streamlit `app`. Builders in `app/core/*_charts.py` take theme tokens from `core/theming.py`; never hard-code a colour. Agent chat plot artifacts are also **Plotly** JSON (produced by the `plotly_agent` in `python_sandbox`).
+- Agent worker outputs are **Pydantic models** (`agent/agent/schemas.py`); structured-output LLM calls use `with_structured_output(...)`. Add the worker class in `workers/`, its schema in `schemas.py`, tool wrappers in `tools.py`, and registration, routing and the worker name in `graph.py`.
 - The Streamlit `app` talks **directly** to the backend services (no BFF): page reads go through `core/postgres_client.py` (Postgres) / `core/qdrant_client.py` (Qdrant), and service calls through `core/api_client.py`. Add a backend endpoint → add its wrapper in `core/api_client.py`; don't call a downstream service ad-hoc from a page.
 - Two Postgres roles: the superuser `POSTGRES_USER` (created natively by the `postgres:18` image at first volume init) is used by `downloader_general` / `downloader_extra` for ingestion writes; the read-only `POSTGRES_LLM_USER` is used by the `agent` (SQL worker) AND by the Streamlit `app` for all page reads. `db_bootstrap.ensure_llm_role` grants the read-only role `USAGE` on `public` plus `SELECT` on all existing and future tables (via `ALTER DEFAULT PRIVILEGES`) — don't grant it anything more.
 - DB access: the `agent`'s `sql_agent` worker keeps raw `text()` because the LLM generates dynamic SQL; the Streamlit `app` reads Postgres with `connectorx` (parameter-free SQL strings quoted via `_sql_string`, bulk-loaded straight into Polars — see `core/postgres_client.py`). New **backend** services should use SQLAlchemy ORM (`select`/`delete`/`Session`) on `Mapped` models (`downloader_general` / `downloader_extra` writes) — don't sprinkle new `text()` calls there.

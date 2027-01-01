@@ -1,6 +1,7 @@
 """Exercise the vision endpoint and SDK serialization with an offline transport."""
 
 import json
+from pathlib import Path
 import runpy
 from unittest.mock import AsyncMock, Mock
 
@@ -8,12 +9,22 @@ from fastapi.testclient import TestClient
 import httpx2
 import openai
 import pytest
+import yaml
 
 from agent import tools, tracing
 
 
 @pytest.mark.usefixtures("offline_config")
-def test_vision_completion_and_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("budget", [None, 4096])
+def test_vision_completion_and_shutdown(
+    monkeypatch: pytest.MonkeyPatch, budget: int | None
+) -> None:
+    if budget is not None:
+        path = Path("config.yaml")
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        config["shared"]["openai_plot_max_tokens"] = budget
+        path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
     close, flush = AsyncMock(), Mock()
     monkeypatch.setattr(tools, "aclose_runtime_clients", close)
     monkeypatch.setattr(tracing, "flush", flush)
@@ -23,6 +34,7 @@ def test_vision_completion_and_shutdown(monkeypatch: pytest.MonkeyPatch) -> None
         body = json.loads(request.content)
         assert body["model"] == "test-model"
         assert body["stream"] is False
+        assert body["max_tokens"] == (budget or 200)
         image = body["messages"][1]["content"][1]
         assert image["image_url"]["url"] == "data:image/png;base64,cG5n"
         return httpx2.Response(

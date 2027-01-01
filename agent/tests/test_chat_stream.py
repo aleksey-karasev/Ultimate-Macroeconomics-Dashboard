@@ -14,6 +14,7 @@ from agent.schemas import (
     SupervisorDecision,
     WebSearchPlan,
 )
+from agent.workers import search
 from fastapi.testclient import TestClient
 import httpx
 from pydantic import BaseModel
@@ -163,14 +164,14 @@ def test_news_follow_up_recovers_with_web_search(
     monkeypatch: pytest.MonkeyPatch, search_result: dict, status: str
 ) -> None:
     news = AsyncMock(return_value=search_result)
-    monkeypatch.setattr(graph, "search_qdrant_news", news)
+    monkeypatch.setattr(search, "search_qdrant_news", news)
     hit = {
         "title": "Price index",
         "body": "Inflation eased.",
         "href": "https://example.test/prices",
     }
     web = AsyncMock(return_value={"results": [hit]})
-    monkeypatch.setattr(graph, "web_search", web)
+    monkeypatch.setattr(search, "web_search", web)
 
     events, prompts = _chat(
         monkeypatch,

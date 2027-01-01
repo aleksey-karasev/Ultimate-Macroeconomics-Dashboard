@@ -25,3 +25,27 @@ for (const { nav, heading } of CHART_PAGES) {
     await expectNoException(page);
   });
 }
+
+test("Crypto keeps coin colours when a coin is removed and reselected", async ({ page }) => {
+  await openApp(page);
+  await gotoNav(page, "Crypto");
+  const trend = page.locator(".st-key-binance_crypto_trend_line");
+  const labels = trend.locator(".legendtext");
+  await expect(labels.first()).toBeVisible({ timeout: RENDER_TIMEOUT });
+  const coins = await labels.allTextContents();
+  // Plotly hides the legend when only one coin remains in the CI dataset.
+  const colours = () =>
+    trend.locator(".scatterlayer .js-line").evaluateAll((lines) =>
+      lines.map((line) => getComputedStyle(line).stroke),
+    );
+  const initial = await colours();
+  expect(initial).toHaveLength(coins.length);
+
+  await page.getByRole("button", { name: `Remove ${coins[0]}`, exact: true }).click();
+  await expect.poll(colours).toEqual(initial.slice(1));
+  await page.getByRole("combobox", { name: "Select coins (max 15)" }).fill(coins[0]);
+  await page.getByRole("option", { name: coins[0], exact: true }).click();
+  await expect(labels).toHaveText(coins);
+  await expect.poll(colours).toEqual(initial);
+  await expectNoException(page);
+});

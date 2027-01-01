@@ -5,6 +5,7 @@ from .binance_download import BinanceDownloader
 from .eurostat_download import EurostatDownloader
 from .fred_download import FredDownloader
 from .github_download import NewsDownloader
+from .wits_download import WitsDownloader
 from .world_bank_articles_download import WorldBankArticlesDownloader
 from .world_bank_download import WorldBankDownloader
 from .yahoo_download import YahooDownloader
@@ -15,6 +16,7 @@ __all__ = [
     "EurostatDownloader",
     "FredDownloader",
     "NewsDownloader",
+    "WitsDownloader",
     "WorldBankArticlesDownloader",
     "WorldBankDownloader",
     "YahooDownloader",

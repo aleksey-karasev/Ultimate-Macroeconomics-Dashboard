@@ -11,6 +11,8 @@ Open the repository root in your client. [Codex](https://developers.openai.com/c
 | Task | Skill |
 | --- | --- |
 | Trace code, callers, impact and tests | [graphify](skills/graphify/SKILL.md) |
+| Reorganize modules while preserving public contracts | [dev-refactor](skills/dev-refactor/SKILL.md) |
+| Simplify code and improve readability | [dev-simplify](skills/dev-simplify/SKILL.md) |
 | Run a service's CI checks | [verify-service](skills/verify-service/SKILL.md) |
 | Validate Compose, images, environment and MCP wiring | [check-config](skills/check-config/SKILL.md) |
 | Add a FastAPI service or worker | [service-scaffold](skills/service-scaffold/SKILL.md) |

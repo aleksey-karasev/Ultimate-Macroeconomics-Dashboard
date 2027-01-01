@@ -113,9 +113,9 @@ class ActuallyRelevantDownloader(QdrantEmbeddingUploaderMixin, BaseActuallyRelev
         qdrant_host: str,
         qdrant_port: str,
         openai_base_url: str | None = None,
-        openai_embedding_model: str = "openai/text-embedding-3-small",
+        openai_embedding_model: str = "openai/text-embedding-3-large",
         openai_token_limit: int = 8192,
-        openai_model_dimensions: int = 1536,
+        openai_model_dimensions: int = 3072,
         chunk_size_tokens: int = 800,
         chunk_overlap_tokens: int = 100,
     ) -> None:

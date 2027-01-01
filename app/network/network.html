@@ -1,0 +1,48 @@
+<section class="network" aria-label="Trade network explorer">
+  <div class="timeline">
+    <button id="play" type="button">▶ Play</button>
+    <output for="year" id="current"></output>
+    <span id="first"></span>
+    <input id="year" type="range" min="0" step="1" aria-label="Trade year">
+    <span id="last"></span>
+  </div>
+  <div class="layout">
+    <div class="map">
+      <div class="tools">
+        <label><input id="connections" type="checkbox" checked> Partner links</label>
+        <button id="out" aria-label="Zoom out">−</button>
+        <button id="in" aria-label="Zoom in">+</button>
+        <button id="reset">Reset view</button>
+      </div>
+      <svg id="canvas" role="group" aria-label="Directed trade flows">
+        <defs>
+          <marker id="arrow" markerWidth="12" markerHeight="12" refX="11" refY="6"
+                  markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+            <path d="M0,0 L12,6 L0,12 Z" fill="context-stroke"></path>
+          </marker>
+        </defs>
+        <g id="viewport"><g id="edges"></g><g id="nodes"></g></g>
+      </svg>
+      <div id="legend"></div>
+      <div id="tip" role="tooltip" hidden></div>
+    </div>
+    <aside>
+      <h3 id="focus"></h3>
+      <div class="label" id="measure"></div>
+      <strong id="total"></strong>
+      <dl>
+        <dt>Trading partners</dt><dd id="partners"></dd>
+        <dt>Network reach</dt><dd id="reach"></dd>
+        <dt>Top 5 share</dt><dd id="concentration"></dd>
+      </dl>
+      <div class="detail">
+        <div class="label">Selected flow</div>
+        <h4 id="pair"></h4>
+        <strong id="amount"></strong>
+        <div id="from"></div>
+        <div id="to"></div>
+      </div>
+      <small id="coverage"></small>
+    </aside>
+  </div>
+</section>

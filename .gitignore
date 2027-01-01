@@ -68,6 +68,7 @@ test*/
 /_container_data/backup/rclone.conf
 /_container_data/backup/staging/
 /_container_data/backup/restore/
+/_container_data/backup/clickhouse/
 *.dump
 *.snapshot
 

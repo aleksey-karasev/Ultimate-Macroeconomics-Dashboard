@@ -167,6 +167,32 @@ databases:
           type: INTEGER
           description: Source/database id the indicator belongs to. References world_bank_databases.id.
 
+  wits:
+    wits_trade_flows:
+      primary_key: [year, exporter, importer]
+      foreign_keys:
+        - columns: [exporter]
+          references_table: world_bank_countries
+          references_columns: [id]
+          enforce: false
+        - columns: [importer]
+          references_table: world_bank_countries
+          references_columns: [id]
+          enforce: false
+      columns:
+        year:
+          type: INTEGER
+          description: Calendar year of the annual WITS merchandise export report.
+        exporter:
+          type: TEXT
+          description: Reporting economy, using the World Bank country ID.
+        importer:
+          type: TEXT
+          description: Destination economy, using the World Bank country ID. Excludes aggregates and unspecified partners.
+        value_usd:
+          type: DOUBLE PRECISION
+          description: Merchandise exports to this partner in current US dollars (WITS XPRT-TRD-VL, all products). Incoming flows are partner-reported exports. Missing reports are not zero.
+
   yahoo_finance:
 
     yahoo_metadata:

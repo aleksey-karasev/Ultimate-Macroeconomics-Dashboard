@@ -26,15 +26,22 @@ def test_valid_config_parses() -> None:
     cfg = AgentConfig.model_validate(VALID)
     assert cfg.shared.openai_llm_model == "gpt-5.4"
     assert cfg.shared.openai_llm_model_fast == "gpt-5.4-mini"
+    assert cfg.shared.openai_embedding_model == "text-embedding-3-small"
     assert cfg.postgres.host == "db"
     assert cfg.qdrant.port == 6333
     assert cfg.python_sandbox.port == 8004
     assert cfg.downloader_extra.port == 8003
 
 
-def test_fast_model_defaults_to_strong_when_missing() -> None:
+def test_optional_model_defaults() -> None:
     shared = SharedConfig(openai_llm_model="gpt-5.4")
     assert shared.openai_llm_model_fast == "gpt-5.4"
+    assert shared.openai_embedding_model == "text-embedding-3-large"
+
+
+def test_plot_token_budget_must_be_positive() -> None:
+    with pytest.raises(ValidationError, match="openai_plot_max_tokens"):
+        SharedConfig(openai_llm_model="test", openai_plot_max_tokens=0)
 
 
 def test_missing_required_section_raises() -> None:

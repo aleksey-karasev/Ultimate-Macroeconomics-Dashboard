@@ -3,10 +3,10 @@
 On every container start: load env + config, then **always** bootstrap the
 read-only LLM Postgres role (idempotent CREATE/ALTER + SELECT grants — cheap
 to re-run, and required for password rotation, upgrades, and grants on tables
-that didn't exist at the last bootstrap). After that, run the eight downloaders
+that didn't exist at the last bootstrap). After that, run the downloaders
 **once only**, gated by a marker file (``.download_completed``) written after a
 successful run; subsequent boots see the marker and skip the initial ingest but
-still re-apply the bootstrap. The downloaders run in order: World Bank → news →
+still re-apply the bootstrap. The downloaders run in order: World Bank → WITS → news →
 Yahoo → Binance → FRED → Eurostat → Actually Relevant → World Bank articles.
 
 Once the initial ingest is done, the process does **not** exit: it hands off to
@@ -33,6 +33,7 @@ from src.extractors import (
     EurostatDownloader,
     FredDownloader,
     NewsDownloader,
+    WitsDownloader,
     WorldBankArticlesDownloader,
     WorldBankDownloader,
     YahooDownloader,
@@ -40,7 +41,7 @@ from src.extractors import (
 from src.scheduler import SourceJob, run_scheduler
 from src.settings import Settings, load_settings
 from src.utils.db_bootstrap import ensure_llm_role
-from src.utils.downloads import _get_sql_config
+from src.utils.downloads import _get_sql_config, _test_sql
 from src.utils.schema import load_database_schema
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ DEFAULT_DOWNLOAD_MARKER = Path("_container_data/.download_completed")
 # Order the initial full ingest runs in (FK targets first within each source).
 INGEST_ORDER = [
     "world_bank",
+    "wits",
     "news",
     "yahoo",
     "binance",
@@ -99,6 +101,17 @@ def build_downloaders(
         env_path=shared.env_file,
         download_config_path=shared.world_bank_download_config,
         database_schema=database_schema,
+    )
+    wits = WitsDownloader(
+        _get_sql_config(
+            secrets.postgres_user,
+            secrets.postgres_password,
+            postgres_host,
+            postgres_port,
+            postgres_db or "",
+        ),
+        config.downloader_general.wits,
+        database_schema,
     )
     news = NewsDownloader(
         env_file=shared.env_file,
@@ -163,6 +176,7 @@ def build_downloaders(
 
     downloaders: dict[str, tuple[Any, Callable[[], bool]]] = {
         "world_bank": (world_bank, pg_init(world_bank)),
+        "wits": (wits, lambda: _test_sql(wits.sql_uri)),
         "news": (news, rag_init(news)),
         "yahoo": (yahoo, pg_init(yahoo)),
         "binance": (binance, pg_init(binance)),
@@ -305,6 +319,20 @@ def main() -> None:
             "Download marker present (%s); bootstrap re-applied, skipping initial ingest.",
             marker_path,
         )
+        # A pre-WITS installation must not have to reset its marker or wait a week.
+        source = config.scheduler.sources.get("wits")
+        if (
+            config.scheduler.enabled
+            and source
+            and source.enabled
+            and not config.scheduler.run_on_start
+        ):
+            wits, _ = downloaders["wits"]
+            try:
+                if wits.needs_backfill():
+                    wits.update()
+            except Exception:
+                logger.exception("WITS backfill failed; the scheduler will retry")
     else:
         run_initial_ingest(downloaders)
         marker_path.parent.mkdir(parents=True, exist_ok=True)

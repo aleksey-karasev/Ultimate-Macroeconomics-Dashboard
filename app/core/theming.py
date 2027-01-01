@@ -133,3 +133,18 @@ def register_plotly_template() -> None:
     template.layout.update(layout_overrides)
     pio.templates[PLOTLY_TEMPLATE_NAME] = template
     pio.templates.default = PLOTLY_TEMPLATE_NAME
+
+
+def apply_plotly_theme(fig: go.Figure) -> go.Figure:
+    """Apply the registered ``"app"`` template and disable axis grids.
+
+    Args:
+        fig: Figure to mutate in place.
+
+    Returns:
+        The same figure (returned for chaining).
+    """
+    fig.update_layout(template=PLOTLY_TEMPLATE_NAME)
+    fig.for_each_xaxis(lambda axis: axis.update(showgrid=False))
+    fig.for_each_yaxis(lambda axis: axis.update(showgrid=False))
+    return fig

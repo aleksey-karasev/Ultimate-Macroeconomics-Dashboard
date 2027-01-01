@@ -64,6 +64,24 @@ def _insert_world_bank(
                 "region_value": "Test region",
             },
         )
+    connection.execute(
+        text(
+            "INSERT INTO wits_trade_flows (year, exporter, importer, value_usd) "
+            "VALUES (:year, :exporter, :importer, :value_usd) ON CONFLICT DO NOTHING"
+        ),
+        [
+            {
+                "year": year,
+                "exporter": exporter,
+                "importer": importer,
+                "value_usd": (i + 1) * (j + 2) * (year - 2019) * 1e9,
+            }
+            for year in range(2020, 2025)
+            for i, exporter in enumerate(countries)
+            for j, importer in enumerate(countries)
+            if exporter != importer
+        ],
+    )
     for index, item in enumerate(items):
         indicator_id = item["id"]
         db_id = int(item.get("db", 2))

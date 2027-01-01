@@ -16,6 +16,6 @@ Choose the smallest change that serves the request. For an existing source, chec
 
 ## Consumers and checks
 
-- For on-demand support align `downloader_extra/schema.py`, `main.py` dispatch and the per-source client with `DownloadPlan` in `agent/agent/schemas.py` and `DownloaderAgent._build_payload` in `agent/agent/graph.py`. Match identifiers, validation and the `already_downloaded` response. Review routing prompts and tests.
+- For on-demand support align `downloader_extra/schema.py`, `main.py` dispatch and the per-source client with `DownloadPlan` in `agent/agent/schemas.py` and `DownloaderAgent._build_payload` in `agent/agent/workers/data.py`. Match identifiers, validation and the `already_downloaded` response. Review routing prompts and tests.
 - Add read-only queries in `app/core/postgres_client.py` for dashboard data. For new UI paths update the deterministic fixtures in `scripts/seed_test_data.py` and the corresponding browser test.
 - Test missing values, upstream errors, first load, repeated updates and new observations. Start with `downloader_general/tests/test_initial_ingest.py`, `test_incremental.py` and `test_scheduler.py`, then run checks for each changed service.

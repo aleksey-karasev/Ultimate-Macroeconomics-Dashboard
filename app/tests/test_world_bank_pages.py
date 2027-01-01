@@ -27,6 +27,25 @@ def test_country_labels_preserve_unmatched_economies(monkeypatch: pytest.MonkeyP
     assert named["country_name"].to_list() == ["Germany", "ARG"]
 
 
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        pl.DataFrame(),
+        pl.DataFrame(schema={"id": pl.String, "value": pl.String}),
+        pl.DataFrame({"id": ["DEU"]}),
+    ],
+    ids=["no-columns", "no-rows", "missing-names"],
+)
+def test_country_labels_use_iso_codes_without_a_lookup(
+    monkeypatch: pytest.MonkeyPatch, lookup: pl.DataFrame
+) -> None:
+    monkeypatch.setattr(page_helpers, "get_world_bank_country_mapping", lambda: lookup)
+    data = pl.DataFrame({"economy": ["DEU", "ARG"], "value": [10, 20]})
+    named = page_helpers.with_country_names(data)
+    assert named["country_name"].to_list() == ["DEU", "ARG"]
+    assert named.drop("country_name").equals(data)
+
+
 def test_heatmap_preserves_rank_gaps_and_selection(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(page_helpers, "country_names_by_iso", lambda: {"DEU": "Germany"})
     data = pl.DataFrame(
@@ -96,3 +115,29 @@ def test_sector_donut_requires_all_series_but_trajectory_can_use_partial_data(
     assert donut.is_empty() and year is None
     panel = page["_build_sector_timeseries"]("DEU")
     assert panel.to_dicts() == [{"year": 2020, "Agriculture": 25.0, "Services": 25.0}]
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["SP.POP.TOTL", "SP.POP.GROW", "SL.TLF.TOTL.IN", "SP.POP.TOTL.MA.IN", "SP.POP.TOTL.FE.IN"],
+)
+def test_demography_bubble_reports_missing_series(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    def fetch(indicator_id: str, *, value_col: str) -> pl.DataFrame:
+        if indicator_id == missing:
+            return pl.DataFrame()
+        return pl.DataFrame({"year": [2020], "economy": ["DEU"], value_col: [10.0]})
+
+    info = Mock()
+    chart = Mock()
+    monkeypatch.setattr(page_utils, "render_page_from_config", Mock())
+    monkeypatch.setattr(page_helpers, "fetch_indicator_slice", fetch)
+    monkeypatch.setattr(page_utils.st, "info", info)
+    monkeypatch.setattr(page_utils.st, "plotly_chart", chart)
+    page = runpy.run_module("pages.05_demography")
+    page["_render_demography_bubble"]()
+    info.assert_called_once_with(
+        "Demography bubble chart is unavailable because source data is incomplete."
+    )
+    chart.assert_not_called()

@@ -1,6 +1,7 @@
 """Tests for the single-run orchestration and the loop's error swallowing."""
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import backup_runner
 from config import BackupConfig, BackupServiceConfig, PostgresConfig, QdrantConfig
@@ -13,6 +14,7 @@ def _settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("POSTGRES_PASSWORD", "pw")
     monkeypatch.setenv("POSTGRES_DB", "macro")
     monkeypatch.setenv("QDRANT__SERVICE__API_KEY", "k")
+    monkeypatch.setenv("LANGFUSE_CLICKHOUSE_PASSWORD", "clickhouse-test-secret")
     return Settings()  # populated from env
 
 
@@ -42,6 +44,11 @@ def _patch_steps(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> None:
     monkeypatch.setattr(
         backup_runner, "snapshot_qdrant", lambda **kw: calls.append("snapshot") or Path("snap")
     )
+    monkeypatch.setattr(
+        backup_runner,
+        "backup_clickhouse",
+        lambda **kw: calls.append("clickhouse") or kw["out_path"],
+    )
     monkeypatch.setattr(backup_runner.rclone_runner, "upload", lambda **kw: calls.append("upload"))
     monkeypatch.setattr(backup_runner.rclone_runner, "prune", lambda **kw: calls.append("prune"))
 
@@ -52,7 +59,39 @@ def test_run_backup_once_calls_steps_in_order(
     calls: list[str] = []
     _patch_steps(monkeypatch, calls)
     backup_runner.run_backup_once(_config(tmp_path), _settings(monkeypatch))
-    assert calls == ["dump", "snapshot", "upload", "prune"]
+    assert calls == ["dump", "snapshot", "clickhouse", "upload", "prune"]
+
+
+def test_clickhouse_failure_cleans_staging_and_skips_upload_and_prune(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    settings = _settings(monkeypatch)
+    calls: list[str] = []
+    _patch_steps(monkeypatch, calls)
+    timestamp = "2026-07-04T12-30-00Z"
+    monkeypatch.setattr(backup_runner, "utc_timestamp", lambda: timestamp)
+    staging = Path(config.backup.staging_dir)
+
+    def fail(**_kwargs: object) -> None:
+        staging.mkdir()
+        (staging / "partial").touch()
+        raise RuntimeError("ClickHouse failed")
+
+    capture = Mock(side_effect=fail)
+    monkeypatch.setattr(backup_runner, "backup_clickhouse", capture)
+    with pytest.raises(RuntimeError, match="ClickHouse failed"):
+        backup_runner.run_backup_once(config, settings)
+
+    assert settings.clickhouse_password.get_secret_value() == "clickhouse-test-secret"
+    assert "clickhouse-test-secret" not in repr(settings)
+    capture.assert_called_once_with(
+        config=config.clickhouse,
+        password=settings.clickhouse_password,
+        out_path=staging / "clickhouse" / f"default_{timestamp}.zip",
+    )
+    assert calls == ["dump", "snapshot"]
+    assert not staging.exists()
 
 
 def test_run_backup_once_skips_when_no_remote(

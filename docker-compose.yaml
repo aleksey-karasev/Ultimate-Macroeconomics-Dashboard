@@ -320,10 +320,13 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
       QDRANT__SERVICE__API_KEY: ${QDRANT__SERVICE__API_KEY}
+      LANGFUSE_CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD}
     depends_on:
       db:
         condition: service_healthy
       vector_db:
+        condition: service_healthy
+      langfuse_clickhouse:
         condition: service_healthy
     volumes:
       - ./_container_data/config.yaml:/app/config.yaml:ro
@@ -491,6 +494,8 @@ services:
     volumes:
       - langfuse_clickhouse_data:/var/lib/clickhouse
       - langfuse_clickhouse_logs:/var/log/clickhouse-server
+      # Only the native File() transfer directory is shared with the backup job.
+      - ./_container_data/backup/clickhouse:/var/lib/clickhouse/backups
     ports:
       # Loopback-only HTTP access for the local ClickHouse MCP server.
       - 127.0.0.1:8123:8123

@@ -9,7 +9,7 @@ owned by other services) are ignored.
 
 from pathlib import Path
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, PositiveInt, model_validator
 from sqlalchemy.engine import URL
 import yaml
 
@@ -20,7 +20,8 @@ class SharedConfig(BaseModel):
     openai_base_url: str = "https://api.openai.com/v1"
     openai_llm_model: str
     openai_llm_model_fast: str | None = None
-    openai_embedding_model: str = "text-embedding-3-small"
+    openai_plot_max_tokens: PositiveInt | None = None
+    openai_embedding_model: str = "text-embedding-3-large"
 
     @model_validator(mode="after")
     def _default_fast_model(self) -> "SharedConfig":

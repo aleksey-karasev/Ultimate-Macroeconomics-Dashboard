@@ -1,8 +1,5 @@
 """Centralized system prompts used by the LangGraph workers and supervisor.
 
-Pulled out of :mod:`agent.graph` so the prompt text can be reviewed, diffed
-and updated without scrolling past 1.5k lines of orchestration code.
-
 Prompt layout convention (kept stable across builders so upstream prompt
 prefix-caches can match):
 

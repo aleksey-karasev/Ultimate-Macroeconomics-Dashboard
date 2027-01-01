@@ -14,6 +14,7 @@ They drive the real UI against a running stack (live Postgres/Qdrant data).
 - `dashboard.spec.ts` — a World Bank page: charts render, the cross-page country
   selector persists, and the per-graph settings popover opens.
 - `data-pages.spec.ts` — Yahoo / Crypto / FRED / Eurostat each draw a chart.
+  Crypto keeps line colours when a coin is removed and reselected.
 - `trade-network.spec.ts` — opens `/trade_network` directly and checks country
   and arrow selection, partner limits, year playback, linked Plotly charts,
   imports, community colours, zoom, drag and reset.

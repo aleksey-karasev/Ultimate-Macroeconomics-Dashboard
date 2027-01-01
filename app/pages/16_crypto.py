@@ -17,6 +17,7 @@ from core.postgres_client import (
     get_all_binance_historical_prices,
     get_all_binance_metadata,
 )
+from core.theming import get_colorway
 import polars as pl
 import streamlit as st
 
@@ -84,10 +85,10 @@ def _render_top_trend(hist_df: pl.DataFrame, meta_df: pl.DataFrame) -> None:
 
     trend_df = (
         hist_df.filter(pl.col("base_asset").is_in(selected))
-        .sort(["date", "base_asset"])
         .group_by(["date", "base_asset"])
         .agg(pl.col("close").last().alias("close"))
         .filter(pl.col("close") > 0)
+        .sort(["date", "base_asset"])
     )
     fig = build_line_plot(
         trend_df,
@@ -96,6 +97,18 @@ def _render_top_trend(hist_df: pl.DataFrame, meta_df: pl.DataFrame) -> None:
         group_col="base_asset",
         title="Selected Coins Close Trend (log scale)",
     )
+
+    # Removing an earlier trace would shift the palette for every coin after it.
+    color_key = f"{CRYPTO_KEY_PREFIX}_trend_colors"
+    previous: dict[str, str] = st.session_state.get(color_key, {})
+    colors = {coin: previous[coin] for coin in selected if coin in previous}
+    unused = (color for color in get_colorway() if color not in colors.values())
+    for trace in fig.data:
+        if trace.name not in colors:
+            colors[trace.name] = next(unused, trace.line.color)
+        trace.line.color = colors[trace.name]
+    st.session_state[color_key] = colors
+
     fig.update_yaxes(type="log")
     st.plotly_chart(fig, width="stretch", key=f"{CRYPTO_KEY_PREFIX}_trend_line")
 

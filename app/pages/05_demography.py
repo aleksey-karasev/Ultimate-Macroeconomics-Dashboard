@@ -27,6 +27,24 @@ MALE_POPULATION_INDICATOR_ID = "SP.POP.TOTL.MA.IN"
 FEMALE_POPULATION_INDICATOR_ID = "SP.POP.TOTL.FE.IN"
 
 
+def _build_demography_bubble_data() -> pl.DataFrame:
+    """Keep country-years with observations for all five bubble chart measures."""
+    series = (
+        fetch_indicator_slice(POPULATION_INDICATOR_ID, value_col="total_population"),
+        fetch_indicator_slice(POPULATION_GROWTH_INDICATOR_ID, value_col="population_growth"),
+        fetch_indicator_slice(LABOR_FORCE_INDICATOR_ID, value_col="labor_force"),
+        fetch_indicator_slice(MALE_POPULATION_INDICATOR_ID, value_col="male_population"),
+        fetch_indicator_slice(FEMALE_POPULATION_INDICATOR_ID, value_col="female_population"),
+    )
+    if any(frame.is_empty() for frame in series):
+        return pl.DataFrame()
+
+    panel = series[0]
+    for frame in series[1:]:
+        panel = panel.join(frame, on=["year", "economy"], how="inner")
+    return panel
+
+
 def _render_demography_bubble() -> None:
     """Render the population × growth bubble explorer at the top of the page."""
     st.subheader("Population Bubble Explorer")
@@ -35,34 +53,7 @@ def _render_demography_bubble() -> None:
         "labor force, and male/female population totals."
     )
 
-    total_population_df = fetch_indicator_slice(
-        POPULATION_INDICATOR_ID,
-        value_col="total_population",
-    )
-    population_growth_df = fetch_indicator_slice(
-        POPULATION_GROWTH_INDICATOR_ID,
-        value_col="population_growth",
-    )
-    labor_force_df = fetch_indicator_slice(
-        LABOR_FORCE_INDICATOR_ID,
-        value_col="labor_force",
-    )
-    male_population_df = fetch_indicator_slice(
-        MALE_POPULATION_INDICATOR_ID,
-        value_col="male_population",
-    )
-    female_population_df = fetch_indicator_slice(
-        FEMALE_POPULATION_INDICATOR_ID,
-        value_col="female_population",
-    )
-
-    joined_df = (
-        total_population_df.join(population_growth_df, on=["year", "economy"], how="inner")
-        .join(labor_force_df, on=["year", "economy"], how="inner")
-        .join(male_population_df, on=["year", "economy"], how="inner")
-        .join(female_population_df, on=["year", "economy"], how="inner")
-    )
-
+    joined_df = _build_demography_bubble_data()
     if joined_df.is_empty():
         st.info("Demography bubble chart is unavailable because source data is incomplete.")
         st.divider()

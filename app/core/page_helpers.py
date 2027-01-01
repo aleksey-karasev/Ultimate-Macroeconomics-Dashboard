@@ -76,10 +76,13 @@ def country_names_by_iso() -> dict[str, str]:
 def with_country_names(data: pl.DataFrame) -> pl.DataFrame:
     """Join country names to an indicator panel, using ISO codes for unmatched rows."""
     countries = get_world_bank_country_mapping()
-    if not countries.is_empty() and {"id", "value"}.issubset(countries.columns):
-        names = countries.select(_COUNTRY_CODE, _COUNTRY_NAME)
-        data = data.join(names, on="economy", how="left")
-    return data.with_columns(pl.col("country_name").fill_null(pl.col("economy")))
+    if countries.is_empty() or not {"id", "value"}.issubset(countries.columns):
+        return data.with_columns(pl.col("economy").alias("country_name"))
+
+    names = countries.select(_COUNTRY_CODE, _COUNTRY_NAME)
+    return data.join(names, on="economy", how="left").with_columns(
+        pl.col("country_name").fill_null(pl.col("economy"))
+    )
 
 
 def prepare_country_regions(regions: pl.DataFrame) -> pl.DataFrame:

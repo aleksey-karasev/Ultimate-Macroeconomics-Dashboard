@@ -13,11 +13,14 @@ shared:
   nuts_geojson: _configs/nuts_level2_2021.geojson
   eurostat_nuts_level: 2
   openai_base_url: https://openrouter.ai/api/v1
-  openai_llm_model: gpt-5.4
-  openai_llm_model_fast: gpt-5.4-mini
-  openai_embedding_model: openai/text-embedding-3-small
+  openai_llm_model: openai/gpt-6.2-sol
+  openai_llm_model_fast: openai/gpt-6-luna
+  # Chart descriptions share this budget with the model's reasoning tokens.
+  openai_plot_max_tokens: 4096
+  # Re-embed existing Qdrant collections before switching models (see README).
+  openai_embedding_model: openai/text-embedding-3-large
   openai_embedding_model_max_tokens: 8192
-  openai_embedding_model_dimensions: 1536
+  openai_embedding_model_dimensions: 3072
   # News RAG chunking (webhose + Actually Relevant + World Bank documents). Long
   # articles are split into overlapping token windows of `news_chunk_size_tokens`
   # (advancing by size - overlap) instead of being truncated to the embedding

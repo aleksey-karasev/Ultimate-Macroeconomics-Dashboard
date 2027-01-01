@@ -316,7 +316,8 @@ async def interpret_plot(request: PlotInterpretationRequest):
                 model=AGENT_MODEL,
                 stream=False,
                 temperature=temperature,
-                max_tokens=200 if request.mode == "no_hallucinations" else 260,
+                max_tokens=SHARED_CFG.openai_plot_max_tokens
+                or (200 if request.mode == "no_hallucinations" else 260),
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {

@@ -104,15 +104,22 @@ On first boot, the stack downloads the datasets and inserts them into both datab
 
 ### Required `config.yaml` keys
 
-Set these under `shared:` to point at your LLM provider (any OpenAI-compatible API works):
+The defaults use OpenRouter. Set `OPENAI_API_KEY` to your OpenRouter key, or adapt these values for another OpenAI-compatible provider:
 
 ```yaml
 shared:
   openai_base_url: https://openrouter.ai/api/v1
-  openai_llm_model: gpt-5.4
-  openai_llm_model_fast: gpt-5.4-mini
-  openai_embedding_model: openai/text-embedding-3-small
+  openai_llm_model: openai/gpt-6.2-sol
+  openai_llm_model_fast: openai/gpt-6-luna
+  openai_plot_max_tokens: 4096
+  openai_embedding_model: openai/text-embedding-3-large
+  openai_embedding_model_max_tokens: 8192
+  openai_embedding_model_dimensions: 3072
 ```
+
+GPT-6.2 Sol handles planning, SQL, chart generation and interpretation. Its chart description budget includes reasoning tokens. GPT-6 Luna handles screening, search and other lighter tasks. The downloader and analyst use the same embedding model for documents and queries.
+
+**Existing Qdrant data:** If you indexed with `openai/text-embedding-3-small`, keep that model and `openai_embedding_model_dimensions: 1536` until you can re-embed the `*_webhose`, `actually_relevant` and `world_bank` collections. Back up Qdrant first. The new model produces 3,072-dimensional vectors and requires rebuilding those collections. A restart or scheduled update leaves existing vectors in place. You can upgrade the chat models independently.
 
 The chat's multimodal inputs are configured the same way: voice/audio transcription under `whisper:` (defaults to the same OpenAI-compatible endpoint) and document OCR under `docling.vlm:` (`base_url` + `model` of a cloud OpenAI-compatible vision endpoint) — both authenticate with the shared `OPENAI_API_KEY`. Everything else has working defaults. See [`_container_data/config.yaml`](_container_data/config.yaml) for the full schema.
 

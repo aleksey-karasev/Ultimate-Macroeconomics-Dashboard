@@ -1,8 +1,11 @@
 """Validation tests for the ingestion job's typed ``config.yaml`` view."""
 
+from pathlib import Path
+
 from pydantic import ValidationError
 import pytest
-from src.config import DownloaderGeneralConfig
+from src.config import DownloaderGeneralConfig, load_config
+from tiktoken import encoding_name_for_model
 
 VALID: dict = {
     "shared": {
@@ -30,6 +33,16 @@ VALID: dict = {
     "downloader_general": {"repo_url": "https://example.com/news.git"},
     "agent": {"port": 8000},  # foreign section ignored
 }
+
+
+def test_configured_embedding_matches_tokenizer_and_qdrant_size() -> None:
+    shared = load_config(Path(__file__).parents[2] / "_container_data/config.yaml").shared
+    model = shared.openai_embedding_model.split("/")[-1]
+    # Neither the downloader nor the analyst requests shortened vectors.
+    native_dimensions = {"text-embedding-3-small": 1536, "text-embedding-3-large": 3072}
+    assert shared.openai_embedding_model_dimensions == native_dimensions[model]
+    assert encoding_name_for_model(model) == "cl100k_base"
+    assert shared.news_chunk_size_tokens <= shared.openai_embedding_model_max_tokens <= 8192
 
 
 def test_valid_config_parses() -> None:

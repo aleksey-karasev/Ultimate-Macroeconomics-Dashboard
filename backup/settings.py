@@ -1,7 +1,7 @@
 """Typed secrets for the backup service.
 
-Dumps Postgres over the network as the **superuser** role (so ``pg_dump`` sees
-every table) and calls the Qdrant snapshot API with its service key. Cloud
+Uses the Postgres superuser for ``pg_dump``, the Qdrant service key for
+snapshots and the Langfuse ClickHouse password for native backups. Cloud
 credentials are deliberately NOT here — they live in the mounted ``rclone.conf``
 so the rclone remote can be any of its 70+ backends without new env vars. The
 container is given exactly this set in ``docker-compose.yaml``. ``postgres_db``
@@ -10,12 +10,12 @@ falls back to ``config.postgres.database`` when unset.
 
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Postgres superuser credentials + the Qdrant API key."""
+    """Credentials for the three database services."""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -27,6 +27,9 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices(
             "QDRANT_API_KEY", "QDRANT__API_KEY", "QDRANT__SERVICE__API_KEY"
         ),
+    )
+    clickhouse_password: SecretStr = Field(
+        validation_alias="LANGFUSE_CLICKHOUSE_PASSWORD", min_length=1
     )
 
 

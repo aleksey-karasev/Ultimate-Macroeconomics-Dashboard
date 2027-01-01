@@ -1,7 +1,6 @@
-"""Orchestrate a single backup run: dump + snapshot + upload + prune.
+"""Capture Postgres, Qdrant and Langfuse ClickHouse, then upload and prune.
 
-Consistency note: Postgres and Qdrant live in separate stores, so there is no
-cross-store transactional snapshot. We run the two captures back-to-back in one
+There is no cross-store transactional snapshot. We run the captures back-to-back in one
 function so they are as close in time as possible; a backup set reflects each
 store at the moment its own capture ran.
 """
@@ -10,10 +9,11 @@ import logging
 from pathlib import Path
 import shutil
 
+from backup_clickhouse import backup_clickhouse
 from backup_postgres import dump_postgres
 from backup_qdrant import snapshot_qdrant
 from config import BackupServiceConfig
-from naming import postgres_dump_name, utc_timestamp
+from naming import clickhouse_backup_name, postgres_dump_name, utc_timestamp
 import rclone_runner
 from settings import Settings
 
@@ -24,8 +24,8 @@ def run_backup_once(config: BackupServiceConfig, settings: Settings) -> None:
     """Run one full backup cycle. Raises on failure (the caller decides retry).
 
     Staging is wiped before and after each run so ``rclone copy`` only ever
-    uploads the current run's two artifacts (under ``postgres/`` and
-    ``qdrant/`` subdirs).
+    uploads the current run's artifacts under ``postgres/``, ``qdrant/``
+    and ``clickhouse/``.
     """
     backup = config.backup
 
@@ -65,6 +65,13 @@ def run_backup_once(config: BackupServiceConfig, settings: Settings) -> None:
             base_url=f"http://{config.qdrant.host}:{config.qdrant.port}",
             api_key=settings.qdrant_api_key,
             out_dir=staging / "qdrant",
+        )
+        backup_clickhouse(
+            config=config.clickhouse,
+            password=settings.clickhouse_password,
+            out_path=staging
+            / "clickhouse"
+            / clickhouse_backup_name(config.clickhouse.database, timestamp),
         )
         rclone_runner.upload(
             config_path=backup.rclone_config_path,

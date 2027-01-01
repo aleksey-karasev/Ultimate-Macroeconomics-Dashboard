@@ -1,15 +1,13 @@
 """Typed view over the ``config.yaml`` slice the backup service reads.
 
-The backup service reuses the existing top-level ``postgres`` and ``qdrant``
-blocks for connection topology and adds its own ``backup`` block for scheduling,
-the rclone target, and retention. No secrets live here — Postgres credentials
-and the Qdrant API key come from the environment (see ``settings.py``) and the
-cloud credentials live in the mounted ``rclone.conf``.
+Store connection details live alongside the ``backup`` schedule, rclone target
+and retention policy. Database credentials come from the environment (see
+``settings.py``) and cloud credentials live in the mounted ``rclone.conf``.
 """
 
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import yaml
 
 
@@ -26,6 +24,17 @@ class QdrantConfig(BaseModel):
 
     host: str = "vector_db"
     port: int = 6333
+
+
+class ClickHouseConfig(BaseModel):
+    """Langfuse's ClickHouse HTTP endpoint and shared native backup directory."""
+
+    host: str = "langfuse_clickhouse"
+    port: int = 8123
+    user: str = "clickhouse"
+    # BACKUP/RESTORE require a literal identifier, also used in the remote filename.
+    database: str = Field(default="default", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    backup_dir: Path = Path("_container_data/clickhouse")
 
 
 class BackupConfig(BaseModel):
@@ -52,6 +61,7 @@ class BackupServiceConfig(BaseModel):
 
     postgres: PostgresConfig = PostgresConfig()
     qdrant: QdrantConfig = QdrantConfig()
+    clickhouse: ClickHouseConfig = ClickHouseConfig()
     backup: BackupConfig = BackupConfig()
 
 

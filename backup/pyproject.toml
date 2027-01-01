@@ -1,7 +1,7 @@
 [project]
 name = "umd-backup"
 version = "0.8.0"
-description = "Scheduled cloud backups (Postgres pg_dump + Qdrant snapshots) via rclone."
+description = "Scheduled Postgres, Qdrant and Langfuse ClickHouse backups via rclone."
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "httpx==0.29.0",

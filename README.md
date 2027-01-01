@@ -58,7 +58,7 @@ The stack is a set of `Docker` containers following a strict micro-service desig
 
 * Langfuse v4 traces the AI analyst and embedding downloads. It uses PostgreSQL, ClickHouse, Redis and SeaweedFS. Open the UI at <http://localhost:3000>.
 * Grafana + Prometheus + OpenTelemetry (`grafana`, `prometheus`, `otel-collector`, `blackbox_exporter`) — external container/service resource + health monitoring; Grafana at `http://localhost:3001`, Prometheus at `http://localhost:9092`.
-* `backup` — optional scheduled cloud backups of Postgres + Qdrant via `rclone` (off by default).
+* `backup` — scheduled cloud backups of the dashboard Postgres database, Qdrant and Langfuse ClickHouse via `rclone`.
 
 ## Quick start
 
@@ -162,7 +162,7 @@ For the v0.19 stack, schedule a maintenance window and keep the same Compose pro
    SQL
    ```
 
-2. Stop the old Langfuse services. Back up the `langfuse` PostgreSQL database, ClickHouse, Redis, the MinIO volume and the existing secrets. The dashboard's scheduled backup covers the analytics database and Qdrant only. Keep these backups for rollback and **never run `docker compose down -v` during migration**.
+2. Stop the old Langfuse services. Back up the `langfuse` PostgreSQL database, ClickHouse, Redis, the MinIO volume and the existing secrets. The v0.19 scheduler covers only the dashboard database and Qdrant. Keep these backups for rollback and **never run `docker compose down -v` during migration**.
 
    ```bash
    docker compose stop langfuse_web langfuse_worker langfuse_minio langfuse_clickhouse
@@ -259,7 +259,13 @@ To add more World Bank indicators to the dashboard, append them to `_container_d
 
 ## Cloud backups
 
-The optional `backup` service periodically dumps Postgres and snapshots Qdrant, then uploads both to any [rclone](https://rclone.org/)-supported cloud (S3, Backblaze B2, Google Drive, …). It is **off by default** and turned on entirely through `config.yaml`.
+The optional `backup` service captures three stores in sequence and uploads them to an [rclone](https://rclone.org/)-supported remote (S3, Backblaze B2, Google Drive, …). Each run writes:
+
+* `postgres/<db>_<timestamp>.dump` — a `pg_dump` custom-format archive of the dashboard database.
+* `qdrant/<name>.snapshot` — a full-storage Qdrant snapshot.
+* `clickhouse/<db>_<timestamp>.zip` — a native `BACKUP DATABASE` archive of Langfuse's entire ClickHouse database (`default`). It includes all tables and their data, views, materialized views and `schema_migrations`. New tables are included automatically.
+
+The captures have separate points in time. **For full Langfuse recovery**, also preserve the separate `langfuse` PostgreSQL database, Redis, the SeaweedFS bucket and your secrets. The scheduled job does not capture those.
 
 **Enable it:**
 
@@ -285,14 +291,14 @@ The optional `backup` service periodically dumps Postgres and snapshots Qdrant, 
      retention_days: 7            # prune remote backups older than N days (negative = keep forever)
    ```
 
-3. Start (or restart) the service:
+3. Check `LANGFUSE_CLICKHOUSE_PASSWORD` in `.env`. The job uses the existing Langfuse credential. The `clickhouse:` block in `_container_data/config.yaml` must match `langfuse_clickhouse` in Compose. On an existing installation, applying the new archive mount recreates the ClickHouse container and briefly interrupts tracing. The data volume is preserved.
 
    ```bash
-   docker compose up -d --build backup
+   docker compose up -d --build langfuse_clickhouse backup
    docker compose logs -f backup
    ```
 
-Each run writes `postgres/<db>_<timestamp>.dump` (a `pg_dump` custom-format archive) and `qdrant/<name>.snapshot` (a full-storage Qdrant snapshot) under the remote path, then prunes anything older than `retention_days`. To **turn backups off**, set `enabled: false` and restart — the container stays up but idles, taking no backups.
+Allow enough free space under `_container_data/backup/` for all three files. ClickHouse writes its ZIP in a temporary directory under `clickhouse/`, shared with the server at `/var/lib/clickhouse/backups`. The job moves the completed ZIP into staging. If any capture fails, including an empty ClickHouse database before Langfuse has created its tables, the scheduler skips upload and pruning and retries next interval. After a successful upload, it prunes remote files older than `retention_days`. Set `backup.enabled: false` and restart the backup service to pause the schedule.
 
 **Restore** (run inside the service so it has `rclone` + `pg_restore` + the mounted config):
 
@@ -308,6 +314,16 @@ docker compose run --rm backup python restore.py --qdrant full-snapshot-....snap
 ```
 
 Postgres restore is automated (`pg_restore --clean --if-exists`); a full Qdrant snapshot is recovered into storage at Qdrant startup, so `restore.py` downloads it and prints the exact steps.
+
+**Restore ClickHouse** on a fresh instance with the same database name. Keep Langfuse web and worker stopped until recovery is complete, since web runs migrations on startup. The command refuses a target containing any tables or views, even if they have no rows. Pass only the ZIP filename from `--list`:
+
+```bash
+docker compose stop backup langfuse_worker langfuse_web
+docker compose up -d --wait langfuse_clickhouse
+docker compose run --rm --no-deps backup python restore.py --clickhouse default_2026-07-04T12-00-00Z.zip
+```
+
+The helper downloads the ZIP into the shared directory, runs `RESTORE DATABASE` and removes the temporary download. Once the other Langfuse stores are ready, run `docker compose up -d langfuse_web langfuse_worker backup` and verify a historical trace.
 
 ## Monitoring
 

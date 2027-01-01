@@ -1,7 +1,7 @@
 """Entry point for the backup service.
 
-Long-running scheduler: on each tick it dumps Postgres, snapshots Qdrant, and
-uploads both to the configured rclone remote, then prunes old remote backups.
+On each tick the scheduler backs up Postgres, Qdrant and Langfuse ClickHouse,
+uploads the set to the configured rclone remote, then prunes old remote backups.
 When ``backup.enabled`` is false the process logs that and idles until SIGTERM
 so ``restart: unless-stopped`` does not restart-loop a clean exit. Each run is
 wrapped so one failure is logged and retried next interval rather than killing

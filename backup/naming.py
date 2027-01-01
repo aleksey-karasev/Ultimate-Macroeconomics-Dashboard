@@ -16,3 +16,8 @@ def utc_timestamp(now: datetime | None = None) -> str:
 def postgres_dump_name(database: str, timestamp: str) -> str:
     """Name a ``pg_dump -Fc`` artifact, e.g. ``macro_2026-07-04T12-30-00Z.dump``."""
     return f"{database}_{timestamp}.dump"
+
+
+def clickhouse_backup_name(database: str, timestamp: str) -> str:
+    """Name a native ClickHouse ZIP with the same run timestamp as Postgres."""
+    return f"{database}_{timestamp}.zip"

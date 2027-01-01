@@ -1,13 +1,15 @@
 """Restore helper for cloud backups (manual, run on demand).
 
 Run inside the backup container so it has ``rclone`` + ``pg_restore`` + the
-mounted ``rclone.conf`` + the Postgres/Qdrant env vars, e.g.::
+mounted ``rclone.conf`` + the database credentials, e.g.::
 
     docker compose run --rm backup python restore.py --list
     docker compose run --rm backup python restore.py --postgres macro_2026-07-04T12-00-00Z.dump
     docker compose run --rm backup python restore.py --qdrant <name>.snapshot
+    docker compose run --rm backup python restore.py --clickhouse default_2026-07-04T12-00-00Z.zip
 
-Postgres restore is automated (``pg_restore --clean --if-exists``). A Qdrant
+ClickHouse restore requires an empty database. Postgres restore is automated
+(``pg_restore --clean --if-exists``). A Qdrant
 *full* snapshot cannot be recovered into a live instance with a single API
 call, so this tool downloads the snapshot and prints the exact restart-based
 recovery steps.
@@ -17,10 +19,12 @@ import argparse
 import logging
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
-from config import load_config
+from backup_clickhouse import restore_clickhouse
+from config import BackupServiceConfig, load_config
 from settings import get_settings
 
 CONFIG_PATH = Path("config.yaml")
@@ -45,6 +49,24 @@ def _download(config_path: str, remote: str, remote_src: str, dest: Path) -> Pat
     logger.info("Downloading %s:%s -> %s", remote, remote_src, dest)
     _rclone(config_path, "copyto", f"{remote}:{remote_src}", str(dest))
     return dest
+
+
+def _restore_clickhouse(file_name: str, config: BackupServiceConfig) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*\.zip", file_name):
+        raise SystemExit("Pass the ClickHouse ZIP filename without a directory.")
+    backup = config.backup
+
+    def download(dest: Path) -> None:
+        _download(
+            backup.rclone_config_path,
+            backup.rclone_remote,
+            f"{backup.rclone_path}/clickhouse/{file_name}",
+            dest,
+        )
+
+    restore_clickhouse(
+        config=config.clickhouse, password=get_settings().clickhouse_password, download=download
+    )
 
 
 def _restore_postgres(file_name: str, download_dir: Path) -> None:
@@ -136,14 +158,19 @@ See https://qdrant.tech/documentation/concepts/snapshots/ for details.
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Restore Postgres/Qdrant cloud backups.")
+    parser = argparse.ArgumentParser(description="Restore Postgres, Qdrant or ClickHouse backups.")
     parser.add_argument("--list", action="store_true", help="List available backups on the remote.")
     parser.add_argument("--postgres", metavar="FILE", help="Postgres dump file name to restore.")
     parser.add_argument("--qdrant", metavar="FILE", help="Qdrant snapshot file name to restore.")
     parser.add_argument(
+        "--clickhouse",
+        metavar="FILE",
+        help="Restore a ZIP into an empty Langfuse ClickHouse database.",
+    )
+    parser.add_argument(
         "--download-dir",
         default="_container_data/restore",
-        help="Local dir for downloaded artifacts (default: _container_data/restore).",
+        help="Download directory for Postgres and Qdrant (default: _container_data/restore).",
     )
     args = parser.parse_args(argv)
 
@@ -161,7 +188,9 @@ def main(argv: list[str] | None = None) -> None:
         _restore_postgres(args.postgres, download_dir)
     if args.qdrant:
         _restore_qdrant(args.qdrant, download_dir)
-    if not (args.postgres or args.qdrant):
+    if args.clickhouse:
+        _restore_clickhouse(args.clickhouse, config)
+    if not (args.postgres or args.qdrant or args.clickhouse):
         parser.print_help()
         sys.exit(1)
 

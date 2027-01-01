@@ -49,6 +49,13 @@ postgres:
 qdrant:
   host: vector_db
   port: 6333
+clickhouse:
+  # Langfuse's database. Keep in sync with langfuse_clickhouse in Compose.
+  host: langfuse_clickhouse
+  port: 8123
+  user: clickhouse
+  database: default
+  backup_dir: _container_data/clickhouse # shared with /var/lib/clickhouse/backups
 downloader_general:
   repo_url: https://github.com/Webhose/free-news-datasets.git
   wits:

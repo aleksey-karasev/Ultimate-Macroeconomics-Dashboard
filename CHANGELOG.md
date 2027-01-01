@@ -4,6 +4,27 @@ All notable changes to **Ultimate Macroeconomics Dashboard** are documented in t
 
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.21]
+
+**Upgrading from v0.20?** Read the [upgrade notes](README.md#upgrade-to-v021) before restarting. If you indexed Qdrant with `openai/text-embedding-3-small`, keep that model and `openai_embedding_model_dimensions: 1536` until you back up and re-embed those collections. Cloud backups now run at startup and hourly when configured. Check the destination and retention policy or set `backup.enabled: false`.
+
+### Added
+
+- **[Global Economic Network](README.md#global-economic-network).** Explore annual merchandise trade under **Other data**. Play through the years to see how trading partners and communities change. Select a country to rank its partners or an arrow to compare trade in both directions.
+- **World Bank WITS trade data.** The downloader imports annual bilateral exports from 2000 by default and checks weekly for new reports. The dashboard derives imports from partners' reported exports. The default scheduler fills the new table on existing installations without reloading other datasets.
+- **[ClickHouse backup and restore](README.md#cloud-backups).** Scheduled backups now include Langfuse's ClickHouse database alongside dashboard Postgres and Qdrant. The job skips upload and pruning if any capture fails. `restore.py --clickhouse` restores an archive into an empty database.
+
+### Changed
+
+- **AI analyst.** The OpenRouter defaults are now GPT-6.2 Sol for planning, SQL, charts and chat, and GPT-6 Luna for screening, search and other lighter tasks. The new `shared.openai_plot_max_tokens` setting gives chart descriptions 4,096 tokens, including reasoning.
+- **News search.** The downloader and analyst now default to `openai/text-embedding-3-large` with 3,072 dimensions. Scheduled updates leave previously indexed articles unchanged.
+- **Development.** Dashboard chart builders and analyst workers are now grouped by task in separate modules. With `direnv`, the new `.envrc` loads `.env` and derives the Langfuse MCP token when both project keys are available.
+
+### Fixed
+
+- **World Bank charts.** Charts fall back to ISO codes when the country lookup is empty. Demography explains why the bubble chart is unavailable if any required series is missing or the series have no overlapping observations.
+- **Crypto trends.** The chart plots daily closing prices in date order and keeps the remaining coins' colours when you remove a coin.
+
 ## [v0.20]
 
 **Upgrading from v0.19?** Follow the [Langfuse migration guide](README.md#upgrade-langfuse-from-v3) before starting v0.20. Keep `LANGFUSE_MINIO_PASSWORD` and add `LANGFUSE_S3_SECRET_ACCESS_KEY` in `.env` to copy and verify the existing bucket. [Back up Grafana](README.md#monitoring) before upgrading to Grafana 13.

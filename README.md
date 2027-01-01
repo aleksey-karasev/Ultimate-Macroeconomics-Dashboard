@@ -62,20 +62,20 @@ The stack is a set of `Docker` containers following a strict micro-service desig
 
 ## Quick start
 
-**Before upgrading to v0.20**, [migrate Langfuse v3 installations](#upgrade-langfuse-from-v3) and [back up existing Grafana databases](#monitoring). The Langfuse upgrade changes both the database schemas and the object store.
+**Already running the dashboard?** Read the [v0.21 upgrade notes](#upgrade-to-v021) before restarting. The default embedding model and cloud backup settings have changed.
 
 Prerequisites: Docker (with the Compose plugin) and a working **NVIDIA GPU + the NVIDIA Container Toolkit** — the `triton` service reserves the GPU for all model inference.
 
 ```bash
-# 1. Clone the v0.20 release
-git clone --branch v0.20 https://github.com/aleksey-karasev/Ultimate-Macroeconomics-Dashboard
+# 1. Clone the v0.21 release
+git clone --branch v0.21 https://github.com/aleksey-karasev/Ultimate-Macroeconomics-Dashboard
 cd Ultimate-Macroeconomics-Dashboard/
 
 # 2. Create the `.env` file (fill in your secrets)
 cp .env.example .env
 $EDITOR .env
 
-# 3. Set the shared.openai_* keys in `_container_data/config.yaml`
+# 3. Check shared.openai_* and set backup.enabled to false unless you use cloud backups
 $EDITOR _container_data/config.yaml
 
 # 4. Build and run
@@ -83,6 +83,21 @@ docker compose up --build
 ```
 
 On first boot, the stack downloads the datasets and inserts them into both databases (relational and vector). How long this takes depends heavily on your network speed, but it usually takes 1–2 hours. The dashboard is not available while the data is downloading; once the download completes, it becomes available at <http://localhost:8501>.
+
+### Upgrade to v0.21
+
+If you still run v0.19, [back up Grafana](#monitoring) and [migrate Langfuse from v3](#upgrade-langfuse-from-v3) with the v0.20 files first.
+
+When upgrading from v0.20, keep your Compose project name, `.env`, data volumes and `_container_data/downloader_general/.download_completed`. Merge your local settings into the v0.21 `_container_data/config.yaml` so you retain the new `clickhouse`, `downloader_general.wits` and `scheduler.sources.wits` sections. Check these settings before starting the containers:
+
+1. **News search:** Keep your [existing embedding model and vector size](#required-configyaml-keys) until you can back up and re-embed your Qdrant collections. You can switch chat models immediately.
+2. **Cloud backups:** Set `backup.enabled: false` to opt out, or [verify the rclone destination and retention policy](#cloud-backups). The new archive mount recreates the ClickHouse container and briefly interrupts tracing.
+
+Rebuild the affected services. With the default scheduler settings, `downloader_general` imports [WITS trade flows](#global-economic-network) on startup without repeating the full download.
+
+```bash
+docker compose up -d --build langfuse_clickhouse backup downloader_general agent app
+```
 
 ### Required `.env` variables
 
@@ -121,11 +136,11 @@ GPT-6.2 Sol handles planning, SQL, chart generation and interpretation. Its char
 
 **Existing Qdrant data:** If you indexed with `openai/text-embedding-3-small`, keep that model and `openai_embedding_model_dimensions: 1536` until you can re-embed the `*_webhose`, `actually_relevant` and `world_bank` collections. Back up Qdrant first. The new model produces 3,072-dimensional vectors and requires rebuilding those collections. A restart or scheduled update leaves existing vectors in place. You can upgrade the chat models independently.
 
-The chat's multimodal inputs are configured the same way: voice/audio transcription under `whisper:` (defaults to the same OpenAI-compatible endpoint) and document OCR under `docling.vlm:` (`base_url` + `model` of a cloud OpenAI-compatible vision endpoint) — both authenticate with the shared `OPENAI_API_KEY`. Everything else has working defaults. See [`_container_data/config.yaml`](_container_data/config.yaml) for the full schema.
+The chat's multimodal inputs are configured the same way: voice/audio transcription under `whisper:` (defaults to the same OpenAI-compatible endpoint) and document OCR under `docling.vlm:` (`base_url` + `model` of a cloud OpenAI-compatible vision endpoint) — both authenticate with the shared `OPENAI_API_KEY`. See [`_container_data/config.yaml`](_container_data/config.yaml) for the full schema.
 
 ## Global Economic Network
 
-On `dev`, open **Other data → [Global Economic Network](http://localhost:8501/trade_network)**. Choose a country and select **Exports** or **Imports**. Each arrow points from exporter to destination. For example, select Germany and click the arrow to France to compare both directions over time.
+Open **Other data → [Global Economic Network](http://localhost:8501/trade_network)**. Choose a country and select **Exports** or **Imports**. Each arrow points from exporter to destination. For example, select Germany and click the arrow to France to compare both directions over time.
 
 * Choose 5, 10, 15 or 20 partners. Click a country to centre the network on it. Drag nodes, zoom or hide **Partner links** to isolate direct trade.
 * Use the year slider or **Play** to follow changes from the first available year. The Plotly ranking and bilateral history update when you release the slider, pause playback or select a flow.
@@ -133,7 +148,7 @@ On `dev`, open **Other data → [Global Economic Network](http://localhost:8501/
 
 [World Bank WITS TradeStats](https://wits.worldbank.org/witsapiintro.aspx) supplies annual merchandise exports across all products (`XPRT-TRD-VL`). Values are in current US dollars. Imports are inferred from partners’ export reports and can differ from official import totals. Reporting coverage varies by year. The network includes positive flows between distinct economies in the World Bank catalogue. It excludes aggregates and unspecified partners. Gaps in the history indicate missing observations.
 
-For an existing stack, rebuild `downloader_general` and `app` with `docker compose up -d --build downloader_general app`. With the default scheduler settings, the downloader fills a missing `wits_trade_flows` table on startup, preserving the existing data and download marker. `_container_data/config.yaml` sets the initial `downloader_general.wits.start_year` (2000 by default) and `max_parallel_reporters`. `scheduler.sources.wits` checks weekly for years newer than each exporter's last report. It leaves earlier reports unchanged.
+On [upgrade](#upgrade-to-v021), the default scheduler fills a missing `wits_trade_flows` table on startup. `_container_data/config.yaml` sets the initial `downloader_general.wits.start_year` (2000 by default) and `max_parallel_reporters`. `scheduler.sources.wits` checks weekly for years newer than each exporter's last report. It leaves earlier reports unchanged.
 
 Docker builds the TypeScript/D3.js component automatically. For a local Streamlit checkout, run these commands from the repository root before starting the app, and rebuild after editing the component:
 
@@ -202,7 +217,7 @@ Older traces appear gradually. Check **Background Migrations** in Langfuse and v
 
 `.mcp.json` configures read-only MCP access to Postgres, ClickHouse, Grafana, and Langfuse. Run MCP clients from the repository root so the pinned `uvx` commands can find `scripts/mcp-overrides.txt`. ClickHouse's HTTP API is exposed only on loopback (`127.0.0.1:8123`); the other services use their existing local ports.
 
-Generate the Langfuse Basic-auth token from your project keys and export the secrets before starting the MCP client:
+If you use `direnv`, review and approve [`.envrc`](.envrc) to load `.env` and generate the Langfuse Basic-auth token from your project keys. For manual setup, run the following before starting the MCP client:
 
 ```bash
 set -a; source .env; set +a
@@ -274,7 +289,9 @@ The optional `backup` service captures three stores in sequence and uploads them
 
 The captures have separate points in time. **For full Langfuse recovery**, also preserve the separate `langfuse` PostgreSQL database, Redis, the SeaweedFS bucket and your secrets. The scheduled job does not capture those.
 
-**Enable it:**
+**Check the destination before starting.** The v0.21 configuration enables backups at startup and every hour to `main:Backup/umd`. Without `rclone.conf`, the job skips each run. Use a dedicated directory: after a successful upload, the default retention policy deletes **all files older than seven days** under that path. Set `backup.enabled: false` to disable the schedule.
+
+**Configure backups:**
 
 1. Create the rclone remote. Copy the example and edit it, or generate one interactively:
 

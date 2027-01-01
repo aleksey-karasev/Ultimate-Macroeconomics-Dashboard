@@ -292,6 +292,19 @@ def get_all_binance_metadata() -> pl.DataFrame:
         return pl.DataFrame()
 
 
+def get_wits_flows() -> pl.DataFrame:
+    """Fetch the annual country pairs once for full-network metrics and playback."""
+    try:
+        return fetch_postgres_data(
+            query="SELECT year, exporter, importer, value_usd FROM wits_trade_flows "
+            "WHERE value_usd > 0 AND exporter <> importer ORDER BY year, exporter, importer"
+        )
+    except Exception as exc:
+        # Older volumes remain available while downloader_general backfills WITS.
+        logger.warning("Bilateral trade data unavailable: %s", exc)
+        return pl.DataFrame()
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_world_bank_country_mapping() -> pl.DataFrame:
     """Return ``(id, value)`` for every WB economy with both fields set."""

@@ -1,3 +1,11 @@
+FROM node:26.15.1-bookworm-slim AS builder
+WORKDIR /network
+RUN npm install --global pnpm@12.31.0
+COPY network/package.json network/pnpm-lock.yaml network/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY network/ ./
+RUN pnpm build
+
 FROM python:3.12.16-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -22,6 +30,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-install-project --no-dev
 
 COPY . .
+COPY --from=builder /network/dist/ ./network/dist/
 
 EXPOSE 8501
 

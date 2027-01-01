@@ -56,6 +56,7 @@ dependencies = [
     "wordcloud==1.9.6",
     "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
+    "networkx==3.7",
 ]
 
 [build-system]

@@ -50,7 +50,7 @@ The stack is a set of `Docker` containers following a strict micro-service desig
 
 **Data services**
 
-* `db` — relational database (`PostgreSQL 18`) for tabular data: World Bank, Yahoo Finance, Binance crypto, FRED US-state, and Eurostat EU-NUTS2.
+* `db` — relational database (`PostgreSQL 18`) for World Bank indicators and WITS trade flows, Yahoo Finance, Binance crypto, FRED US-state and Eurostat EU-NUTS2 data.
 * `vector_db` — vector database (`Qdrant`) for news + curated-news + World Bank document embeddings.
 * `downloader_general` — fetches the initial dataset into both databases, then stays running as an incremental update scheduler that keeps each source fresh.
 
@@ -115,6 +115,25 @@ shared:
 ```
 
 The chat's multimodal inputs are configured the same way: voice/audio transcription under `whisper:` (defaults to the same OpenAI-compatible endpoint) and document OCR under `docling.vlm:` (`base_url` + `model` of a cloud OpenAI-compatible vision endpoint) — both authenticate with the shared `OPENAI_API_KEY`. Everything else has working defaults. See [`_container_data/config.yaml`](_container_data/config.yaml) for the full schema.
+
+## Global Economic Network
+
+On `dev`, open **Other data → [Global Economic Network](http://localhost:8501/trade_network)**. Choose a country and select **Exports** or **Imports**. Each arrow points from exporter to destination. For example, select Germany and click the arrow to France to compare both directions over time.
+
+* Choose 5, 10, 15 or 20 partners. Click a country to centre the network on it. Drag nodes, zoom or hide **Partner links** to isolate direct trade.
+* Use the year slider or **Play** to follow changes from the first available year. The Plotly ranking and bilateral history update when you release the slider, pause playback or select a flow.
+* Colour by World Bank region or annual trade community. NetworkX computes weighted Louvain communities and directional degree centrality on the full annual network. **Network reach** is the share of other economies connected in the chosen direction. **Top 5 share** uses the country's total recorded trade in that direction.
+
+[World Bank WITS TradeStats](https://wits.worldbank.org/witsapiintro.aspx) supplies annual merchandise exports across all products (`XPRT-TRD-VL`). Values are in current US dollars. Imports are inferred from partners’ export reports and can differ from official import totals. Reporting coverage varies by year. The network includes positive flows between distinct economies in the World Bank catalogue. It excludes aggregates and unspecified partners. Gaps in the history indicate missing observations.
+
+For an existing stack, rebuild `downloader_general` and `app` with `docker compose up -d --build downloader_general app`. With the default scheduler settings, the downloader fills a missing `wits_trade_flows` table on startup, preserving the existing data and download marker. `_container_data/config.yaml` sets the initial `downloader_general.wits.start_year` (2000 by default) and `max_parallel_reporters`. `scheduler.sources.wits` checks weekly for years newer than each exporter's last report. It leaves earlier reports unchanged.
+
+Docker builds the TypeScript/D3.js component automatically. For a local Streamlit checkout, run these commands from the repository root before starting the app, and rebuild after editing the component:
+
+```sh
+pnpm --dir app/network install --frozen-lockfile
+pnpm --dir app/network build
+```
 
 ## Langfuse tracing
 
@@ -196,7 +215,7 @@ GitHub Actions runs on pull requests targeting `dev` or `main`, and on pushes to
 * formatting, Ruff linting, `ty`, lockfile checks, and unit/component tests for all 10 Python services;
 * Taplo TOML formatting/linting and markdownlint-cli2 checks using the shared root configs;
 * Docker builds for the application services that fit hosted runners;
-* all 18 Playwright dashboard tests against deterministic offline fixtures and health stubs for GPU/external services.
+* the complete Playwright dashboard suite against deterministic offline fixtures and health stubs for GPU/external services.
 
 Run the local equivalents with `uv run pytest` in each service and `uv run --with pyyaml==6.0.3 python scripts/check_config.py`.
 

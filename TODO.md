@@ -12,7 +12,7 @@
 
 ## Long-term
 
-* Interactive graph networks visualizing connections between countries in the global economy; dedicated graph-based analysis pages.
+* Extend the Global Economic Network to other bilateral economic relationships beyond merchandise trade.
 
 ## Backlog
 

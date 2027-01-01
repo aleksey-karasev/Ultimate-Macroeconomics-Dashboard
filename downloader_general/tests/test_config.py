@@ -40,6 +40,15 @@ def test_valid_config_parses() -> None:
     assert cfg.postgres.host == "db"
     assert cfg.qdrant.port == 6333
     assert cfg.downloader_general.repo_url == "https://example.com/news.git"
+    assert cfg.downloader_general.wits.start_year == 2000
+    assert cfg.downloader_general.wits.max_parallel_reporters == 3
+
+
+@pytest.mark.parametrize("config", [{"start_year": 1987}, {"max_parallel_reporters": 0}])
+def test_invalid_wits_limits_raise(config: dict[str, int]) -> None:
+    section = {**VALID["downloader_general"], "wits": config}
+    with pytest.raises(ValidationError):
+        DownloaderGeneralConfig.model_validate({**VALID, "downloader_general": section})
 
 
 def test_news_chunk_settings_default_when_absent() -> None:

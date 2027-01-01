@@ -7,7 +7,7 @@ fails at load with a precise Pydantic error instead of a generic ``KeyError``.
 
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import yaml
 
 
@@ -51,10 +51,18 @@ class QdrantConfig(BaseModel):
     port: int = 6333
 
 
+class WitsConfig(BaseModel):
+    """World Bank TradeStats starts in 1988 and limits queries to one reporter at a time."""
+
+    start_year: int = Field(default=2000, ge=1988)
+    max_parallel_reporters: int = Field(default=3, ge=1, le=5)
+
+
 class DownloaderGeneralSection(BaseModel):
-    """The ``downloader_general`` section (the news-repo URL)."""
+    """The ``downloader_general`` section."""
 
     repo_url: str
+    wits: WitsConfig = WitsConfig()
 
 
 class SchedulerSourceConfig(BaseModel):

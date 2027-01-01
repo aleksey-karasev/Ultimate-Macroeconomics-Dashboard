@@ -34,6 +34,7 @@ export const PAGES: { nav: string; heading: string | RegExp; group: string }[] =
   { nav: "Crypto", heading: "Crypto (Binance) Dashboard", group: "Other data" },
   { nav: "News Explorer", heading: "News Explorer", group: "Other data" },
   { nav: "Clustering Sandbox", heading: "Clustering Sandbox", group: "Other data" },
+  { nav: "Global Economic Network", heading: "Global Economic Network", group: "Other data" },
   { nav: "United States (FRED)", heading: /Regional Statistics \(FRED\)/, group: "Regional Statistics" },
   { nav: "European Union (Eurostat)", heading: /Regional Statistics \(Eurostat\)/, group: "Regional Statistics" },
   { nav: "AI Analyst", heading: "AI Analyst", group: "AI" },

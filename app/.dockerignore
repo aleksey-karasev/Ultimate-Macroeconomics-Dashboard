@@ -6,6 +6,8 @@ __pycache__/
 .ty_cache/
 .coverage
 .coverage.*
-node_modules/
+**/node_modules/
+network/dist/
+e2e/
 test-results/
 playwright-report/

@@ -51,6 +51,9 @@ qdrant:
   port: 6333
 downloader_general:
   repo_url: https://github.com/Webhose/free-news-datasets.git
+  wits:
+    start_year: 2000
+    max_parallel_reporters: 3
 agent:
   port: 8000
 forecaster:
@@ -105,11 +108,11 @@ whisper:
 backup:
   # Cloud backups are OFF until you set enabled: true AND provide an rclone
   # remote (rclone_remote below + _container_data/backup/rclone.conf).
-  enabled: false
+  enabled: true
   interval_minutes: 60
   run_on_start: true
-  rclone_remote: "" # name of a remote in rclone.conf, e.g. "s3remote"; empty = uploads skipped
-  rclone_path: macro-backups # destination dir/bucket path under the remote
+  rclone_remote: "main" # name of a remote in rclone.conf, e.g. "s3remote"; empty = uploads skipped
+  rclone_path: Backup/umd # destination dir/bucket path under the remote
   rclone_config_path: _container_data/rclone.conf # container path; host: _container_data/backup/rclone.conf
   retention_days: 7 # prune remote backups older than this (negative = keep forever)
   staging_dir: _container_data/staging
@@ -159,6 +162,7 @@ scheduler:
   run_on_start: false # false = wait one interval before the first update (the initial ingest just ran)
   sources:
     world_bank: { enabled: true, interval_minutes: 10080 } # weekly (annual data)
+    wits: { enabled: true, interval_minutes: 10080 } # World Bank bilateral merchandise exports
     yahoo: { enabled: true, interval_minutes: 1440 } # daily
     binance: { enabled: true, interval_minutes: 1440 } # daily
     fred: { enabled: true, interval_minutes: 10080 } # weekly
